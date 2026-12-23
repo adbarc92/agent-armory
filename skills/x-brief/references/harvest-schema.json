@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/adbarc92/agent-armory/skills/x-brief/references/harvest-schema.json",
+  "title": "x-brief facet harvest",
+  "description": "Typed X post records for one facet. Collection only; synthesis happens in the orchestrator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["topic", "domain", "facet", "window_days", "queries_run", "items", "gaps"],
+  "properties": {
+    "topic": { "type": "string", "minLength": 1 },
+    "domain": { "type": "string", "enum": ["ai-ml", "science", "trends", "custom"] },
+    "facet": { "type": "string", "minLength": 1 },
+    "window_days": { "type": "integer", "minimum": 1 },
+    "queries_run": {
+      "type": "array",
+      "description": "Every XSearch query run for this facet, verbatim.",
+      "items": { "type": "string" }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "x_url", "author_handle", "author_signal", "date", "primary_url", "evidence_type", "quote"],
+        "properties": {
+          "claim": { "type": "string", "description": "One-sentence paraphrase of the post's claim." },
+          "x_url": { "type": "string", "description": "https://x.com/<handle>/status/<id>, copied from the search result." },
+          "author_handle": { "type": "string" },
+          "author_signal": { "type": "string", "enum": ["maintainer", "practitioner", "secondary", "unverified"] },
+          "date": { "type": "string", "description": "Post date as YYYY-MM-DD." },
+          "primary_url": {
+            "type": ["string", "null"],
+            "description": "Repo, paper, or docs link from the post or its thread, copied exactly; null when absent."
+          },
+          "evidence_type": {
+            "type": "string",
+            "enum": ["repo_or_paper", "benchmark", "production_report", "announcement", "dissent", "discussion"]
+          },
+          "quote": { "type": "string", "maxLength": 160, "description": "Verbatim excerpt from the post." }
+        }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "description": "Missing links, unreachable threads, and uncovered angles.",
+      "items": { "type": "string" }
+    }
+  }
+}
