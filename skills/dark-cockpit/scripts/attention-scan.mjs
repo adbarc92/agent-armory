@@ -38,7 +38,7 @@ const AMBER_RULES = [
   },
   {
     id: 'prod-creds-or-deploy',
-    re: /\bprod(?:uction)?\s+(?:deploy|credentials?|secrets?)\b|(?<!post[-\s\u2011])\bcutover\b|\bdns\b[^\n]{0,60}\b(?:record|switch|cutover)\b|\bprivate\s*(?:->|to)\s*public\b/i,
+    re: /\bprod(?:uction)?\s+(?:deploy|credentials?|secrets?)\b|(?<!\bpost[-\s\u2011])\bcutover\b|\bdns\b[^\n]{0,60}\b(?:record|switch|cutover)\b|\bprivate\s*(?:->|to)\s*public\b/i,
   },
 ];
 
@@ -315,9 +315,26 @@ function runCli() {
     if (!existingLstat) {
       fs.writeFileSync(resolvedRecord, JSON.stringify(row) + '\n', { encoding: 'utf8', flag: 'ax' });
     } else {
-      const existing = fs.readFileSync(resolvedRecord, 'utf8');
-      const prefix = existing.length > 0 && !existing.endsWith('\n') ? '\n' : '';
-      fs.appendFileSync(resolvedRecord, prefix + JSON.stringify(row) + '\n', 'utf8');
+      if (!existingLstat.isFile() || existingLstat.nlink !== 1) {
+        throw new Error(`Refused to write --record to non-regular or hard-linked file: ${resolvedRecord}`);
+      }
+      const fd = fs.openSync(resolvedRecord, 'r+');
+      try {
+        const fstat = fs.fstatSync(fd);
+        if (!fstat.isFile() || fstat.nlink !== 1) {
+          throw new Error(`Refused to write --record to non-regular or hard-linked descriptor: ${resolvedRecord}`);
+        }
+        let prefix = '';
+        if (fstat.size > 0) {
+          const tail = Buffer.alloc(1);
+          fs.readSync(fd, tail, 0, 1, fstat.size - 1);
+          if (tail[0] !== 0x0a) prefix = '\n';
+        }
+        const payload = Buffer.from(prefix + JSON.stringify(row) + '\n', 'utf8');
+        fs.writeSync(fd, payload, 0, payload.length, fstat.size);
+      } finally {
+        fs.closeSync(fd);
+      }
     }
   }
 

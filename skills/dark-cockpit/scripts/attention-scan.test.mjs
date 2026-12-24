@@ -31,11 +31,13 @@ test('detectRiskFlags separates RED traps, AMBER Tier-2 ops, and ignores post-cu
     { id: 'a1', channel: 'prs', gates: [], title: 'Switch checkout to live Stripe billing (sk_live)' },
     { id: 'ok1', channel: 'prs', gates: [], title: 'Merge post-cutover cleanup refactor PR' },
     { id: 'ok2', channel: 'prs', gates: [], title: 'Merge post cutover cleanup refactor PR' },
+    { id: 'a2', channel: 'prs', gates: [], title: 'Outpost cutover to primary cluster' },
   ]);
   const byId = new Map(flags.map((f) => [f.id, f]));
   assert.equal(byId.get('r1')?.severity, 'RED');
   assert.equal(byId.get('r2')?.severity, 'RED');
   assert.equal(byId.get('a1')?.severity, 'AMBER');
+  assert.equal(byId.get('a2')?.severity, 'AMBER');
   assert.equal(byId.has('ok1'), false);
   assert.equal(byId.has('ok2'), false);
 });
@@ -81,6 +83,29 @@ test('CLI --input --record computes delta_vs_prev and blocks protected paths and
       () => execFileSync(process.execPath, [SCRIPT, '--input', q, '--record', path.join(tmp, 'settings.json')], { stdio: 'pipe' }),
       (err) => err.status === 2,
     );
+
+    // Hard-linked alias to an existing protected file must fail closed and leave protected file unchanged
+    const protectedFile = path.join(tmp, 'settings.json');
+    const hardLinkAlias = path.join(tmp, 'trend-hardlink.jsonl');
+    fs.writeFileSync(protectedFile, '{"keep":true}\n');
+    let hardLinked = false;
+    try {
+      fs.linkSync(protectedFile, hardLinkAlias);
+      hardLinked = true;
+    } catch {
+      // Sandboxed Windows environment may disallow linkSync
+    }
+    if (hardLinked) {
+      assert.throws(
+        () => execFileSync(process.execPath, [SCRIPT, '--input', q, '--record', hardLinkAlias], { stdio: 'pipe' }),
+        (err) => err.status === 2,
+      );
+      assert.equal(fs.readFileSync(protectedFile, 'utf8'), '{"keep":true}\n');
+    } else {
+      const src = fs.readFileSync(SCRIPT, 'utf8');
+      assert.match(src, /fstatSync\(fd\)/);
+      assert.match(src, /fstat\.nlink !== 1/);
+    }
 
     const target = path.join(tmp, 'settings.local.json');
     const link = path.join(tmp, 'trend-link.jsonl');
