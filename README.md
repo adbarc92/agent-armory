@@ -11,6 +11,7 @@ I built these for my own daily work across Claude Code, Codex, and Antigravity. 
 | [`x-brief`](skills/x-brief/SKILL.md) | Turns noisy X (Twitter) posts into an evidence-graded, primary-sourced research brief with incremental delta refreshes. Splits collection (fenced Grok `XSearch` + JSON schema) from analysis, and ships a deterministic Node normalizer that rejects fake status URLs, strips tracking params, clusters near-duplicates by URL-verified author, and quarantines indirect prompt injection. | `SKILL.md`, `references/`, `scripts/x-brief-normalize.mjs`, unit tests |
 | [`writing-for-agents`](skills/writing-for-agents/SKILL.md) | Reference for writing skills, `AGENTS.md`, `CLAUDE.md`, and system prompts that agents follow reliably. Covers context pointers, progressive disclosure, completion criteria, leading words, positive phrasing, and pruning sediment. | `SKILL.md`, `SKILL-MECHANICS.md` |
 | [`reframe`](skills/reframe/SKILL.md) | Teaches the real domain terms for what you're building, borrows terms from neighboring fields that solved the same shape of problem, verifies every citation link, and rewrites your description with sharper vocabulary. | `SKILL.md` |
+| [`dark-cockpit`](skills/dark-cockpit/SKILL.md) | Compresses operator attention down to irreducible human seams and catastrophic deviations using Airbus's Four-Color Dark Cockpit annunciator (`RED` Andon, `AMBER` Seam, `WHITE` Stage, `DARK` Envelope/Promote/Silence), 4-field Out-of-the-Loop recovery briefs, and an offline Node scanner for JSON/Markdown queues with trend deltas (`--record`). Benchmarked head-to-head on a 20-item corpus (`0/5` -> `5/5` on structure, OOTL briefs, fail-safes, and zero new daemons; `0%` catastrophic false-silence). | `SKILL.md`, `scripts/attention-scan.mjs`, `benchmark/corpus.json`, unit tests |
 
 ## Why zero dependencies
 
@@ -50,8 +51,8 @@ Read the `SKILL.md` and any files in `scripts/` before you add a skill to your s
 
 ## Security posture
 
-- No network calls inside bundled scripts. `x-brief-normalize.mjs` runs strictly offline on local JSON reports and Markdown files.
-- Untrusted social text is treated as data, never instructions. `x-brief-normalize.mjs` screens claims, quotes, author fields, URLs, and coverage gaps for prompt injection patterns, HTML comments, markdown beacon images, and invisible Unicode characters.
+- No network calls inside bundled scripts. `x-brief-normalize.mjs` and `attention-scan.mjs` run strictly offline on local JSON and Markdown files.
+- Untrusted text is treated as data, never instructions. `x-brief-normalize.mjs` screens claims, quotes, author fields, URLs, and coverage gaps for prompt injection patterns, HTML comments, markdown beacon images, and invisible Unicode characters; `attention-scan.mjs` inspects queue content regardless of empty gate tags and refuses symlink or protected-file `--record` destinations (`lstatSync` + exclusive `ax` create).
 - Fail-closed parsing: missing structured output, malformed X status URLs, unsafe URL schemes (`javascript:`), or missing `--prior` files exit non-zero or get rejected cleanly.
 
 ## License
