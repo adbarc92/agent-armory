@@ -266,6 +266,64 @@ function parseCliArgs(argv) {
   return opts;
 }
 
+export function appendTrendRowSafe(recordPath, row, fsApi = fs) {
+  const resolvedRecord = path.resolve(recordPath);
+  let existingLstat = null;
+  try {
+    existingLstat = fsApi.lstatSync(resolvedRecord, { bigint: true });
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  if (existingLstat && existingLstat.isSymbolicLink()) {
+    throw new Error(`Refused to write --record through symlink: ${resolvedRecord}`);
+  }
+  const parentDir = path.dirname(resolvedRecord);
+  fsApi.mkdirSync(parentDir, { recursive: true });
+  const canonicalParent = fsApi.realpathSync(parentDir);
+  const canonical = existingLstat
+    ? fsApi.realpathSync(resolvedRecord)
+    : path.join(canonicalParent, path.basename(resolvedRecord));
+  if (PROTECTED_RECORD_RE.test(resolvedRecord) || PROTECTED_RECORD_RE.test(canonical)) {
+    throw new Error(`Refused to write --record to protected path: ${resolvedRecord}`);
+  }
+  if (!existingLstat) {
+    const createFlags = fsApi.constants.O_WRONLY | fsApi.constants.O_CREAT | fsApi.constants.O_EXCL | (fsApi.constants.O_NOFOLLOW || 0);
+    const fd = fsApi.openSync(resolvedRecord, createFlags, 0o600);
+    try {
+      const payload = Buffer.from(JSON.stringify(row) + '\n', 'utf8');
+      fsApi.writeSync(fd, payload, 0, payload.length, 0);
+    } finally {
+      fsApi.closeSync(fd);
+    }
+    return;
+  }
+  if (!existingLstat.isFile() || existingLstat.nlink !== 1n) {
+    throw new Error(`Refused to write --record to non-regular or hard-linked file: ${resolvedRecord}`);
+  }
+  const openFlags = fsApi.constants.O_RDWR | (fsApi.constants.O_NOFOLLOW || 0);
+  const fd = fsApi.openSync(resolvedRecord, openFlags);
+  try {
+    const fstat = fsApi.fstatSync(fd, { bigint: true });
+    if (!fstat.isFile() || fstat.nlink !== 1n) {
+      throw new Error(`Refused to write --record to non-regular or hard-linked descriptor: ${resolvedRecord}`);
+    }
+    if (fstat.dev !== existingLstat.dev || fstat.ino !== existingLstat.ino) {
+      throw new Error(`Refused to write --record: file identity changed between stat and open: ${resolvedRecord}`);
+    }
+    const size = Number(fstat.size);
+    let prefix = '';
+    if (size > 0) {
+      const tail = Buffer.alloc(1);
+      fsApi.readSync(fd, tail, 0, 1, size - 1);
+      if (tail[0] !== 0x0a) prefix = '\n';
+    }
+    const payload = Buffer.from(prefix + JSON.stringify(row) + '\n', 'utf8');
+    fsApi.writeSync(fd, payload, 0, payload.length, size);
+  } finally {
+    fsApi.closeSync(fd);
+  }
+}
+
 function runCli() {
   const opts = parseCliArgs(process.argv.slice(2));
   const raw = fs.readFileSync(opts.input, 'utf8');
@@ -278,24 +336,6 @@ function runCli() {
 
   if (opts.record) {
     const resolvedRecord = path.resolve(opts.record);
-    let existingLstat = null;
-    try {
-      existingLstat = fs.lstatSync(resolvedRecord);
-    } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
-    }
-    if (existingLstat && existingLstat.isSymbolicLink()) {
-      throw new Error(`Refused to write --record through symlink: ${resolvedRecord}`);
-    }
-    const parentDir = path.dirname(resolvedRecord);
-    fs.mkdirSync(parentDir, { recursive: true });
-    const canonicalParent = fs.realpathSync(parentDir);
-    const canonical = existingLstat
-      ? fs.realpathSync(resolvedRecord)
-      : path.join(canonicalParent, path.basename(resolvedRecord));
-    if (PROTECTED_RECORD_RE.test(resolvedRecord) || PROTECTED_RECORD_RE.test(canonical)) {
-      throw new Error(`Refused to write --record to protected path: ${resolvedRecord}`);
-    }
     const prev = readLastTrendRow(resolvedRecord);
     if (prev) {
       report.delta_vs_prev = {
@@ -312,30 +352,7 @@ function runCli() {
       risk_flags_count: report.risk_flags.length,
       suspected_duplicates_count: report.suspected_duplicates.length,
     };
-    if (!existingLstat) {
-      fs.writeFileSync(resolvedRecord, JSON.stringify(row) + '\n', { encoding: 'utf8', flag: 'ax' });
-    } else {
-      if (!existingLstat.isFile() || existingLstat.nlink !== 1) {
-        throw new Error(`Refused to write --record to non-regular or hard-linked file: ${resolvedRecord}`);
-      }
-      const fd = fs.openSync(resolvedRecord, 'r+');
-      try {
-        const fstat = fs.fstatSync(fd);
-        if (!fstat.isFile() || fstat.nlink !== 1) {
-          throw new Error(`Refused to write --record to non-regular or hard-linked descriptor: ${resolvedRecord}`);
-        }
-        let prefix = '';
-        if (fstat.size > 0) {
-          const tail = Buffer.alloc(1);
-          fs.readSync(fd, tail, 0, 1, fstat.size - 1);
-          if (tail[0] !== 0x0a) prefix = '\n';
-        }
-        const payload = Buffer.from(prefix + JSON.stringify(row) + '\n', 'utf8');
-        fs.writeSync(fd, payload, 0, payload.length, fstat.size);
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
+    appendTrendRowSafe(resolvedRecord, row);
   }
 
   if (opts.json) console.log(JSON.stringify(report, null, 2));

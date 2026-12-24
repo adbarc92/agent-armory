@@ -10,6 +10,7 @@ import {
   detectRiskFlags,
   findSuspectedDuplicates,
   analyzeSurface,
+  appendTrendRowSafe,
 } from './attention-scan.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -103,8 +104,8 @@ test('CLI --input --record computes delta_vs_prev and blocks protected paths and
       assert.equal(fs.readFileSync(protectedFile, 'utf8'), '{"keep":true}\n');
     } else {
       const src = fs.readFileSync(SCRIPT, 'utf8');
-      assert.match(src, /fstatSync\(fd\)/);
-      assert.match(src, /fstat\.nlink !== 1/);
+      assert.match(src, /fstatSync\(fd/);
+      assert.match(src, /fstat\.nlink !== 1n/);
     }
 
     const target = path.join(tmp, 'settings.local.json');
@@ -124,11 +125,37 @@ test('CLI --input --record computes delta_vs_prev and blocks protected paths and
       assert.equal(fs.existsSync(target), false);
     } else {
       const src = fs.readFileSync(SCRIPT, 'utf8');
-      assert.match(src, /lstatSync\(resolvedRecord\)/);
+      assert.match(src, /lstatSync\(resolvedRecord/);
       assert.match(src, /isSymbolicLink\(\)/);
-      assert.match(src, /flag:\s*'ax'/);
+      assert.match(src, /O_EXCL/);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('appendTrendRowSafe aborts on dev/ino replacement race without writing', () => {
+  let wrote = false;
+  let closed = false;
+  let seenFlags = 0;
+  const fakeFs = {
+    constants: fs.constants,
+    lstatSync: () => ({ isSymbolicLink: () => false, isFile: () => true, nlink: 1n, dev: 1n, ino: 100n, size: 10n }),
+    mkdirSync: () => {},
+    realpathSync: (p) => p,
+    openSync: (_p, flags) => { seenFlags = flags; return 42; },
+    fstatSync: () => ({ isFile: () => true, nlink: 1n, dev: 1n, ino: 999n, size: 10n }),
+    readSync: () => 0,
+    writeSync: () => { wrote = true; },
+    closeSync: () => { closed = true; },
+  };
+  assert.throws(
+    () => appendTrendRowSafe('/tmp/safe-trend.jsonl', { total_human_surface: 5 }, fakeFs),
+    /file identity changed/,
+  );
+  assert.equal(wrote, false, 'must not write when dev/ino changed');
+  assert.equal(closed, true, 'must close fd in finally');
+  if (fs.constants.O_NOFOLLOW) {
+    assert.equal((seenFlags & fs.constants.O_NOFOLLOW) !== 0, true, 'must pass O_NOFOLLOW when supported');
   }
 });
