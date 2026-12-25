@@ -1,6 +1,5 @@
 # PR-READY: `agent-armory` M3 (`feat/m3-status-graph-and-lint-tests`)
 
-- **Worktree:** `E:\MajorProjects\CURRENT\agent-armory-wt\m3-status-graph-and-lint-tests`
 - **Branch:** `feat/m3-status-graph-and-lint-tests` -> `main`
 - **PR Title:** `feat(m3): status, work-graph, offline script lint, and verify unit tests`
 
