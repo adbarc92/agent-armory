@@ -15,7 +15,7 @@ const FORBIDDEN_NET_MODULES = new Set([
   'node:http', 'node:https', 'node:net', 'node:tls', 'node:dgram', 'node:dns', 'node:dns/promises', 'node:http2',
 ]);
 const FORBIDDEN_DEP_NAMES = new Set(['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'node_modules']);
-const INSTALL_CMD_RE = /\b(?:npm\s+(?:install|i|ci)\b|npx\s+|pnpm\s+(?:add|install|dlx)\b|yarn\s+add\b|pip3?\s+install\b|curl\s+|wget\s+)/i;
+const INSTALL_CMD_RE = /\b(?:npm\s+(?:install|i|ci|add)\b|npx\s+|pnpm\s+(?:add|install|dlx)\b|yarn\s+(?:add|install)\b|pip3?\s+install\b|curl\s+|wget\s+)/i;
 const EXEC_INSTALL_RE = /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*['"](?:npm|npx|pnpm|yarn|pip|pip3|curl|wget)['"]/i;
 
 function parseFrontmatter(md) {
@@ -45,14 +45,52 @@ function walkFiles(dir, out = [], depViolations = [], rootDir = dir) {
 }
 
 function stripJsComments(code) {
-  return code
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+  let out = '';
+  let i = 0;
+  let quote = null;
+  while (i < code.length) {
+    const ch = code[i];
+    const next = code[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < code.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < code.length && code[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) {
+        if (code[i] === '\n') out += '\n';
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 function lintSkillScript(rel, source, errors) {
   const clean = stripJsComments(source);
-  const importRe = /(?:(?:import|export)\s*(?:[^'"\n;]*?\bfrom\s*)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
+  const importRe = /(?:(?:import|export)\s*(?:[^'";]*?\bfrom\s*)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
   let m;
   while ((m = importRe.exec(clean)) !== null) {
     const spec = m[1].trim();
@@ -127,7 +165,7 @@ export function verifyRepo(rootDir = ROOT) {
     if (PRIVATE_LEAK_RE.test(text)) {
       errors.push(`${rel}: contains private/local environment reference`);
     }
-    if (/^skills\/[^/]+\/scripts\/.*\.mjs$/.test(rel) && !rel.endsWith('.test.mjs')) {
+    if (/^skills\/[^/]+\/scripts\/.*\.(?:mjs|js|cjs)$/.test(rel)) {
       lintSkillScript(rel, text, errors);
     }
     if (file.endsWith('.md')) {

@@ -6,7 +6,7 @@
   "constraints": [
     {
       "id": "K1",
-      "rule": "Zero-dependency invariant: never commit package.json, lockfiles, node_modules, or non-node: imports in skill scripts.",
+      "rule": "Zero-dependency invariant: never commit package.json, lockfiles, node_modules, or external bare imports in skill scripts (only node: builtins and local relative/file imports allowed).",
       "learned_from": "scripts/verify.mjs"
     },
     {

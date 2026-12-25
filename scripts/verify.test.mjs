@@ -123,10 +123,17 @@ test('verifyRepo catches nested dependency artifacts, re-exports, dns/promises, 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-codex-'));
   try {
     makeValidRepo(tmp);
+    fs.mkdirSync(path.join(tmp, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'scripts', 'other.test.mjs'), 'export const x = 1;\n', 'utf8');
     fs.writeFileSync(path.join(tmp, 'skills', 'demo-skill', 'package.json'), '{}\n', 'utf8');
     fs.writeFileSync(
       path.join(tmp, 'skills', 'demo-skill', 'scripts', 'run.mjs'),
-      "export { x } from 'lodash';\nimport dns from 'node:dns/promises';\nimport{execFileSync}from'node:child_process';\nexecFileSync('curl',['https://example.com']);\nexport const y = dns;\n",
+      "export {\n  x,\n} from 'lodash';\nimport {\n  lookup,\n} from 'node:dns/promises';\nconst url = 'https://example.com/*not-comment*/';\nimport{execFileSync}from'node:child_process';\nexecFileSync('curl',[url]);\nexport const y = lookup;\n",
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'skills', 'demo-skill', 'scripts', 'extra.cjs'),
+      "const { execSync } = require('node:child_process');\nexecSync('yarn install');\nexecSync('npm add chalk');\n",
       'utf8',
     );
     fs.rmSync(path.join(tmp, 'skills', 'demo-skill', 'scripts', 'run.test.mjs'));
@@ -134,7 +141,8 @@ test('verifyRepo catches nested dependency artifacts, re-exports, dns/promises, 
     assert.ok(res.errors.some((e) => /skills\/demo-skill\/package\.json/i.test(e)));
     assert.ok(res.errors.some((e) => /lodash/i.test(e)));
     assert.ok(res.errors.some((e) => /node:dns\/promises/i.test(e)));
-    assert.ok(res.errors.some((e) => /installer|package manager/i.test(e)));
+    assert.ok(res.errors.some((e) => /extra\.cjs.*installer|package manager/i.test(e)));
+    assert.ok(res.errors.some((e) => /run\.mjs.*installer|package manager/i.test(e)));
     assert.ok(res.errors.some((e) => /No skill \*\.test\.mjs/i.test(e)));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
