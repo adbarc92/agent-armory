@@ -11,10 +11,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const PRIVATE_LEAK_RE = /(?:E:\\MajorProjects|C:\\Users\\|docs-hub|llm-suite\.local|127\.0\.0\.1:8787|adbarc92\/nexus)/i;
 const FORBIDDEN_NET_MODULES = new Set([
-  'http', 'https', 'net', 'tls', 'dgram', 'dns', 'http2',
-  'node:http', 'node:https', 'node:net', 'node:tls', 'node:dgram', 'node:dns', 'node:http2',
+  'http', 'https', 'net', 'tls', 'dgram', 'dns', 'dns/promises', 'http2',
+  'node:http', 'node:https', 'node:net', 'node:tls', 'node:dgram', 'node:dns', 'node:dns/promises', 'node:http2',
 ]);
-const INSTALL_CMD_RE = /\b(?:npm\s+(?:install|i|ci)\b|npx\s+|pnpm\s+(?:add|install|dlx)\b|yarn\s+add\b|pip\s+install\b|curl\s+|wget\s+)/i;
+const FORBIDDEN_DEP_NAMES = new Set(['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'node_modules']);
+const INSTALL_CMD_RE = /\b(?:npm\s+(?:install|i|ci)\b|npx\s+|pnpm\s+(?:add|install|dlx)\b|yarn\s+add\b|pip3?\s+install\b|curl\s+|wget\s+)/i;
+const EXEC_INSTALL_RE = /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*['"](?:npm|npx|pnpm|yarn|pip|pip3|curl|wget)['"]/i;
 
 function parseFrontmatter(md) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(md);
@@ -27,11 +29,16 @@ function parseFrontmatter(md) {
   return fm;
 }
 
-function walkFiles(dir, out = []) {
+function walkFiles(dir, out = [], depViolations = [], rootDir = dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === '.git') continue;
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) walkFiles(full, out);
+    const rel = path.relative(rootDir, full).replace(/\\/g, '/');
+    if (FORBIDDEN_DEP_NAMES.has(entry.name)) {
+      depViolations.push(`Forbidden dependency artifact present: ${rel}`);
+      if (entry.isDirectory()) continue;
+    }
+    if (entry.isDirectory()) walkFiles(full, out, depViolations, rootDir);
     else out.push(full);
   }
   return out;
@@ -45,7 +52,7 @@ function stripJsComments(code) {
 
 function lintSkillScript(rel, source, errors) {
   const clean = stripJsComments(source);
-  const importRe = /(?:import\s+(?:[^'"]*?\s+from\s+)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
+  const importRe = /(?:(?:import|export)\s*(?:[^'"\n;]*?\bfrom\s*)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
   let m;
   while ((m = importRe.exec(clean)) !== null) {
     const spec = m[1].trim();
@@ -60,7 +67,7 @@ function lintSkillScript(rel, source, errors) {
   if (/\bfetch\s*\(/.test(clean)) {
     errors.push(`${rel}: forbidden global fetch() call in offline skill script`);
   }
-  if (INSTALL_CMD_RE.test(clean)) {
+  if (INSTALL_CMD_RE.test(clean) || EXEC_INSTALL_RE.test(clean)) {
     errors.push(`${rel}: forbidden package manager or network installer command in offline skill script`);
   }
 }
@@ -69,12 +76,10 @@ export function verifyRepo(rootDir = ROOT) {
   const errors = [];
   const skillsDir = path.join(rootDir, 'skills');
 
-  // 1. Zero-dependency check
-  for (const forbidden of ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'node_modules']) {
-    if (fs.existsSync(path.join(rootDir, forbidden))) {
-      errors.push(`Forbidden dependency artifact present: ${forbidden}`);
-    }
-  }
+  // 1. Recursive zero-dependency check + file collection
+  const depViolations = [];
+  const allFiles = walkFiles(rootDir, [], depViolations, rootDir);
+  errors.push(...depViolations);
 
   // 2. Skill frontmatter validation
   const skillDirs = fs.existsSync(skillsDir)
@@ -108,12 +113,15 @@ export function verifyRepo(rootDir = ROOT) {
   }
 
   // 3. Relative Markdown links + private-leak hygiene + offline script lint + collect tests
-  const allFiles = walkFiles(rootDir);
   const testFiles = [];
+  const skillTestFiles = [];
 
   for (const file of allFiles) {
     const rel = path.relative(rootDir, file).replace(/\\/g, '/');
-    if (rel.endsWith('.test.mjs')) testFiles.push(file);
+    if (rel.endsWith('.test.mjs')) {
+      testFiles.push(file);
+      if (rel.startsWith('skills/')) skillTestFiles.push(file);
+    }
     if (rel === 'scripts/verify.mjs') continue;
     const text = fs.readFileSync(file, 'utf8');
     if (PRIVATE_LEAK_RE.test(text)) {
@@ -137,7 +145,11 @@ export function verifyRepo(rootDir = ROOT) {
     }
   }
 
-  return { errors, skillDirs, testFiles };
+  if (skillTestFiles.length === 0) {
+    errors.push('No skill *.test.mjs unit test files found under skills/');
+  }
+
+  return { errors, skillDirs, testFiles, skillTestFiles };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));

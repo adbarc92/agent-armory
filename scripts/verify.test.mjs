@@ -109,11 +109,33 @@ test('verifyRepo fails closed on package-installer shell invocations in skill sc
     makeValidRepo(tmp);
     fs.writeFileSync(
       path.join(tmp, 'skills', 'demo-skill', 'scripts', 'run.mjs'),
-      "import { execSync } from 'node:child_process';\nexecSync('npm install left-pad');\n",
+      "import { execSync, execFileSync } from 'node:child_process';\nexecSync('npm install left-pad');\nexecFileSync('pip', ['install', 'requests']);\n",
       'utf8',
     );
     const res = verifyRepo(tmp);
     assert.ok(res.errors.some((e) => /install|offline|package manager/i.test(e)));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('verifyRepo catches nested dependency artifacts, re-exports, dns/promises, arg-based installers, and missing skill tests', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-codex-'));
+  try {
+    makeValidRepo(tmp);
+    fs.writeFileSync(path.join(tmp, 'skills', 'demo-skill', 'package.json'), '{}\n', 'utf8');
+    fs.writeFileSync(
+      path.join(tmp, 'skills', 'demo-skill', 'scripts', 'run.mjs'),
+      "export { x } from 'lodash';\nimport dns from 'node:dns/promises';\nimport{execFileSync}from'node:child_process';\nexecFileSync('curl',['https://example.com']);\nexport const y = dns;\n",
+      'utf8',
+    );
+    fs.rmSync(path.join(tmp, 'skills', 'demo-skill', 'scripts', 'run.test.mjs'));
+    const res = verifyRepo(tmp);
+    assert.ok(res.errors.some((e) => /skills\/demo-skill\/package\.json/i.test(e)));
+    assert.ok(res.errors.some((e) => /lodash/i.test(e)));
+    assert.ok(res.errors.some((e) => /node:dns\/promises/i.test(e)));
+    assert.ok(res.errors.some((e) => /installer|package manager/i.test(e)));
+    assert.ok(res.errors.some((e) => /No skill \*\.test\.mjs/i.test(e)));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
