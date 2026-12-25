@@ -1,0 +1,89 @@
+{
+  "repo": "agent-armory",
+  "roadmap": "docs/ROADMAP.md",
+  "built_from": "af04729",
+  "updated": "2026-12-25",
+  "constraints": [
+    {
+      "id": "K1",
+      "rule": "Zero-dependency invariant: never commit package.json, lockfiles, node_modules, or non-node: imports in skill scripts.",
+      "learned_from": "scripts/verify.mjs"
+    },
+    {
+      "id": "K2",
+      "rule": "Public MIT hygiene: zero private/local environment paths or internal repo references in any tracked file.",
+      "learned_from": "scripts/verify.mjs"
+    }
+  ],
+  "omitted": [],
+  "nodes": [
+    {
+      "id": "AA-V1-SKILLS",
+      "title": "Publish initial 4 zero-dependency skills and baseline verifier",
+      "kind": "task",
+      "source": "docs/ROADMAP.md#AA-V1-SKILLS",
+      "status": "done",
+      "deps": [],
+      "writes": [
+        "skills/",
+        "scripts/verify.mjs",
+        ".github/workflows/ci.yml"
+      ],
+      "done_when": "4 skills ship with passing offline unit tests and zero dependency files",
+      "verify": "node scripts/verify.mjs",
+      "undo": "cheap",
+      "size": "M"
+    },
+    {
+      "id": "AA-LINT-CI",
+      "title": "Add offline skill-lint CI unit tests, STATUS.md, and work-graph",
+      "kind": "task",
+      "source": "docs/ROADMAP.md#AA-LINT-CI",
+      "status": "done",
+      "deps": [
+        {
+          "on": "AA-V1-SKILLS",
+          "hard": true,
+          "why": "Extends scripts/verify.mjs and tests the shipped skills"
+        }
+      ],
+      "writes": [
+        "scripts/verify.mjs",
+        "scripts/verify.test.mjs",
+        "docs/STATUS.md",
+        "docs/ROADMAP.md",
+        "docs/work-graph.json",
+        "docs/work-graph.md"
+      ],
+      "done_when": "verifyRepo() enforces static offline-script lint and passes scripts/verify.test.mjs with docs/STATUS.md and green work-graph",
+      "verify": "node scripts/verify.mjs",
+      "undo": "cheap",
+      "size": "S"
+    },
+    {
+      "id": "AA-NEXT-SKILLS",
+      "title": "Curate and ship next batch of public zero-dependency skills",
+      "kind": "decision",
+      "source": "docs/ROADMAP.md#AA-NEXT-SKILLS",
+      "status": "todo",
+      "exec_class": "remote-decision",
+      "deps": [
+        {
+          "on": "AA-LINT-CI",
+          "hard": true,
+          "why": "New skills must pass the hardened offline skill-lint CI gate"
+        }
+      ],
+      "writes": [
+        "skills/"
+      ],
+      "done_when": "Owner selects next public skill candidates to sanitize and publish",
+      "verify": "node scripts/verify.mjs",
+      "undo": "cheap",
+      "size": "S",
+      "open": [
+        "Select next public skill candidates for public MIT release"
+      ]
+    }
+  ]
+}
