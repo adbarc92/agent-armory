@@ -90,7 +90,7 @@ function stripJsComments(code) {
 
 function lintSkillScript(rel, source, errors) {
   const clean = stripJsComments(source);
-  const importRe = /(?:(?:import|export)\s*(?:[^'";]*?\bfrom\s*)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
+  const importRe = /(?:(?:import|export)\s*(?:[^'"`;]*?\bfrom\s*)?|import\s*\(\s*|require\s*\(\s*)['"`]([^'"`${}]+)['"`]/g;
   let m;
   while ((m = importRe.exec(clean)) !== null) {
     const spec = m[1].trim();
@@ -98,7 +98,7 @@ function lintSkillScript(rel, source, errors) {
       errors.push(`${rel}: forbidden network module import "${spec}"`);
       continue;
     }
-    if (!spec.startsWith('node:') && !spec.startsWith('.') && !spec.startsWith('/')) {
+    if (!spec.startsWith('node:') && !spec.startsWith('./') && !spec.startsWith('../')) {
       errors.push(`${rel}: non-node bare external import "${spec}"`);
     }
   }

@@ -73,5 +73,5 @@ Solid arrow = hard dep (blocks). Dashed = soft dep (preferred order). Hexagon = 
 
 Fed back from finished work; the next split must respect these.
 
-- **K1** Zero-dependency invariant: never commit package.json, lockfiles, node_modules, or external bare imports in skill scripts (only node: builtins and local relative/file imports allowed). _(from scripts/verify.mjs)_
+- **K1** Zero-dependency invariant: never commit package.json, lockfiles, node_modules, or external bare imports in skill scripts (only node: builtins and relative ./ or ../ imports allowed). _(from scripts/verify.mjs)_
 - **K2** Public MIT hygiene: zero private/local environment paths or internal repo references in any tracked file. _(from scripts/verify.mjs)_

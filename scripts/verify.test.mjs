@@ -128,7 +128,7 @@ test('verifyRepo catches nested dependency artifacts, re-exports, dns/promises, 
     fs.writeFileSync(path.join(tmp, 'skills', 'demo-skill', 'package.json'), '{}\n', 'utf8');
     fs.writeFileSync(
       path.join(tmp, 'skills', 'demo-skill', 'scripts', 'run.mjs'),
-      "export {\n  x,\n} from 'lodash';\nimport {\n  lookup,\n} from 'node:dns/promises';\nconst url = 'https://example.com/*not-comment*/';\nimport{execFileSync}from'node:child_process';\nexecFileSync('curl',[url]);\nexport const y = lookup;\n",
+      "export {\n  x,\n} from 'lodash';\nimport {\n  lookup,\n} from 'node:dns/promises';\nconst lazy = () => import(`node:https`);\nconst url = 'https://example.com/*not-comment*/';\nimport{execFileSync}from'node:child_process';\nexecFileSync('curl',[url]);\nexport const y = [lookup, lazy];\n",
       'utf8',
     );
     fs.writeFileSync(
@@ -141,8 +141,9 @@ test('verifyRepo catches nested dependency artifacts, re-exports, dns/promises, 
     assert.ok(res.errors.some((e) => /skills\/demo-skill\/package\.json/i.test(e)));
     assert.ok(res.errors.some((e) => /lodash/i.test(e)));
     assert.ok(res.errors.some((e) => /node:dns\/promises/i.test(e)));
-    assert.ok(res.errors.some((e) => /extra\.cjs.*installer|package manager/i.test(e)));
-    assert.ok(res.errors.some((e) => /run\.mjs.*installer|package manager/i.test(e)));
+    assert.ok(res.errors.some((e) => /node:https/i.test(e)));
+    assert.ok(res.errors.some((e) => /extra\.cjs.*(?:installer|package manager)/i.test(e)));
+    assert.ok(res.errors.some((e) => /run\.mjs.*(?:installer|package manager)/i.test(e)));
     assert.ok(res.errors.some((e) => /No skill \*\.test\.mjs/i.test(e)));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
