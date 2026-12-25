@@ -25,3 +25,5 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Verify skills, links, hygiene, and unit tests
         run: node scripts/verify.mjs
+      - name: Run offline catalog and script scaling benchmark
+        run: node scripts/bench.mjs

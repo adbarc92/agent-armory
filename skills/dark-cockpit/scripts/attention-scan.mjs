@@ -162,34 +162,87 @@ function extractMatchTokens(item) {
 
 export function findSuspectedDuplicates(items) {
   const list = Array.isArray(items) ? items.filter((it) => it && typeof it.id === 'string') : [];
-  const meta = new Map(list.map((it) => [it.id, extractMatchTokens(it)]));
   const kept = [];
+  const keptToks = [];
+  const branchIndex = new Map();
+  const wordIndex = new Map();
   const dups = [];
 
+  const indexAdd = (map, key, idx) => {
+    let bucket = map.get(key);
+    if (!bucket) {
+      bucket = [];
+      map.set(key, bucket);
+    }
+    bucket.push(idx);
+  };
+
   for (const item of list) {
-    const aTok = meta.get(item.id);
+    const aTok = extractMatchTokens(item);
+    const candidateSet = new Set();
+    for (const b of aTok.branchRefs) {
+      const bucket = branchIndex.get(b);
+      if (bucket) for (const idx of bucket) candidateSet.add(idx);
+    }
+    for (const w of aTok.words) {
+      const bucket = wordIndex.get(w);
+      if (bucket) for (const idx of bucket) candidateSet.add(idx);
+    }
+
     let best = null;
-    for (const canon of kept) {
-      const bTok = meta.get(canon.id);
-      const sharedBranches = [...aTok.branchRefs].filter((b) => bTok.branchRefs.has(b));
-      const sharedSlugs = [...aTok.compoundSlugs].filter((s) => bTok.compoundSlugs.has(s));
-      const sharedWords = [...aTok.words].filter((w) => bTok.words.has(w));
-      const minSize = Math.min(aTok.words.size, bTok.words.size) || 1;
-      const unionSize = new Set([...aTok.words, ...bTok.words]).size || 1;
-      const overlap = sharedWords.length / minSize;
-      const jaccard = sharedWords.length / unionSize;
+    if (candidateSet.size > 0) {
+      const candidates = [...candidateSet].sort((x, y) => x - y);
+      for (const cIdx of candidates) {
+        const canon = kept[cIdx];
+        const bTok = keptToks[cIdx];
 
-      let hit = null;
-      if (sharedBranches.length > 0) hit = { score: 2 + sharedBranches.length, tokens: sharedBranches };
-      else if (sharedSlugs.length > 0 && sharedWords.length >= 2) hit = { score: 1.5 + overlap, tokens: [...new Set([...sharedSlugs, ...sharedWords])] };
-      else if ((sharedWords.length >= 3 && overlap >= 0.45) || (sharedWords.length >= 2 && jaccard >= 0.35)) hit = { score: overlap + jaccard, tokens: sharedWords };
+        let sharedBranches = null;
+        for (const b of aTok.branchRefs) {
+          if (bTok.branchRefs.has(b)) (sharedBranches ||= []).push(b);
+        }
 
-      if (hit && (!best || hit.score > best.score)) {
-        best = { duplicate_id: item.id, canonical_id: canon.id, overlap_tokens: hit.tokens, score: hit.score };
+        let sharedSlugs = null;
+        if (!sharedBranches) {
+          for (const s of aTok.compoundSlugs) {
+            if (bTok.compoundSlugs.has(s)) (sharedSlugs ||= []).push(s);
+          }
+        }
+
+        let hit = null;
+        if (sharedBranches) {
+          hit = { score: 2 + sharedBranches.length, tokens: sharedBranches };
+        } else {
+          const sharedWords = [];
+          for (const w of aTok.words) {
+            if (bTok.words.has(w)) sharedWords.push(w);
+          }
+          const minSize = Math.min(aTok.words.size, bTok.words.size) || 1;
+          const unionSize = (aTok.words.size + bTok.words.size - sharedWords.length) || 1;
+          const overlap = sharedWords.length / minSize;
+          const jaccard = sharedWords.length / unionSize;
+
+          if (sharedSlugs && sharedWords.length >= 2) {
+            hit = { score: 1.5 + overlap, tokens: [...new Set([...sharedSlugs, ...sharedWords])] };
+          } else if ((sharedWords.length >= 3 && overlap >= 0.45) || (sharedWords.length >= 2 && jaccard >= 0.35)) {
+            hit = { score: overlap + jaccard, tokens: sharedWords };
+          }
+        }
+
+        if (hit && (!best || hit.score > best.score)) {
+          best = { duplicate_id: item.id, canonical_id: canon.id, overlap_tokens: hit.tokens, score: hit.score };
+        }
       }
     }
-    if (best) dups.push({ duplicate_id: best.duplicate_id, canonical_id: best.canonical_id, overlap_tokens: best.overlap_tokens });
-    else kept.push(item);
+
+    if (best) {
+      dups.push({ duplicate_id: best.duplicate_id, canonical_id: best.canonical_id, overlap_tokens: best.overlap_tokens });
+    } else {
+      const cIdx = kept.length;
+      kept.push(item);
+      keptToks.push(aTok);
+      for (const b of aTok.branchRefs) indexAdd(branchIndex, b, cIdx);
+      for (const w of aTok.words) indexAdd(wordIndex, w, cIdx);
+    }
   }
   return dups;
 }

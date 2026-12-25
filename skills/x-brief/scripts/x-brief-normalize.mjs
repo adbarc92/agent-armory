@@ -328,24 +328,58 @@ export function normalizeHarvest(reports, { prior = null } = {}) {
     }
   }
 
-  // Cluster by canonical resolved primary_url or near-duplicate claim/quote overlap.
+  // Cluster by canonical resolved primary_url or near-duplicate claim/quote overlap
+  // using an inverted bigram index (exact >=3 shared bigram prefilter, preserving cluster order).
   const clusters = [];
   const byPrimaryUrl = new Map();
+  const bigramIndex = new Map();
+  const indexedItems = [];
+
+  const indexItemBigrams = (clusterIdx, item) => {
+    const itemId = indexedItems.length;
+    indexedItems.push({ clusterIdx, item });
+    for (const bg of item._feat.bigrams) {
+      let bucket = bigramIndex.get(bg);
+      if (!bucket) {
+        bucket = [];
+        bigramIndex.set(bg, bucket);
+      }
+      bucket.push(itemId);
+    }
+  };
+
   for (const item of deduped) {
     const itemResolved = Boolean(item.primary_url && !item.unresolved_shortlink);
     let target = itemResolved ? (byPrimaryUrl.get(item.primary_url) || null) : null;
-    if (!target) {
-      for (const c of clusters) {
+    let targetIdx = target ? target._idx : -1;
+    if (!target && item._feat.bigrams.size >= 3) {
+      const sharedCounts = new Map();
+      for (const bg of item._feat.bigrams) {
+        const bucket = bigramIndex.get(bg);
+        if (!bucket) continue;
+        for (const itemId of bucket) {
+          sharedCounts.set(itemId, (sharedCounts.get(itemId) || 0) + 1);
+        }
+      }
+      let bestClusterIdx = Infinity;
+      for (const [itemId, sharedBigrams] of sharedCounts) {
+        if (sharedBigrams < 3) continue;
+        const cand = indexedItems[itemId];
+        if (cand.clusterIdx >= bestClusterIdx) continue;
+        const c = clusters[cand.clusterIdx];
         const cResolved = Boolean(c.primary_url && !c.unresolved_shortlink);
         if (cResolved && itemResolved && c.primary_url !== item.primary_url) continue;
-        if (c._items.some((existing) => isNearDuplicate(existing._feat, item._feat))) {
+        if (isNearDuplicate(cand.item._feat, item._feat)) {
+          bestClusterIdx = cand.clusterIdx;
           target = c;
-          break;
+          targetIdx = cand.clusterIdx;
         }
       }
     }
     if (!target) {
+      targetIdx = clusters.length;
       target = {
+        _idx: targetIdx,
         primary_url: item.primary_url,
         unresolved_shortlink: item.unresolved_shortlink,
         _items: [item],
@@ -360,6 +394,7 @@ export function normalizeHarvest(reports, { prior = null } = {}) {
         byPrimaryUrl.set(item.primary_url, target);
       }
     }
+    indexItemBigrams(targetIdx, item);
   }
 
   const outClusters = clusters.map((c) => {

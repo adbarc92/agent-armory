@@ -1,59 +1,80 @@
 # agent-armory
 
-Zero-dependency, unit-tested skills for coding agents. Plain Markdown plus standard-library Node scripts you can read in two minutes.
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Node 20+](https://img.shields.io/badge/node-20%2B-blue.svg)](https://nodejs.org/)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#why-zero-dependencies)
 
-I built these for my own daily work across Claude Code, Codex, and Antigravity. After watching thousands of fake skills poison public skill marketplaces with bundled malware, I wanted a small public repo with zero third-party packages, no opaque installers, and tests you can run offline before you trust a single line.
+Zero-dependency, unit-tested skills for coding agents. Plain Markdown plus standard-library Node scripts you can audit in two minutes and verify offline before installing a single file.
+
+Built for daily work across Claude Code, Codex, and Antigravity. After watching public skill marketplaces fill up with opaque installers and bundled malware, this repo stays deliberately small: zero third-party packages, zero network calls in bundled scripts, and fail-closed offline verification + benchmarks you run locally first.
+
+## 30-second verify & install (macOS, Linux, Windows)
+
+Requires Node.js 20+. No `npm install`, no lockfiles, no shell wrappers.
+
+```bash
+git clone https://github.com/adbarc92/agent-armory.git
+cd agent-armory
+
+# 1. Verify frontmatter, links, OPSEC/secret hygiene, offline-script lint, and all unit tests
+node scripts/verify.mjs
+
+# 2. Preview what will be installed (verify-first by default)
+node scripts/install.mjs --list
+node scripts/install.mjs --skill x-brief --target agents --dry-run
+
+# 3. Install one skill (or --all) into ~/.agents/skills/, ~/.claude/skills/, ~/.codex/skills/, or project-local
+node scripts/install.mjs --skill x-brief --target agents
+node scripts/install.mjs --all --target claude
+node scripts/install.mjs --skill dark-cockpit --target project
+```
+
+`scripts/install.mjs` runs `verifyRepo()` before copying anything, refuses symlink targets or path traversal, and requires `--force` before overwriting an existing skill directory.
+
+Prefer copying manually? Copy any folder under `skills/<name>` into `~/.agents/skills/`, `~/.claude/skills/`, `~/.codex/skills/`, or `.agents/skills/` inside your repo after reading its `SKILL.md` and `scripts/`.
 
 ## Skills
 
 | Skill | What it does | Files |
 | --- | --- | --- |
-| [`x-brief`](skills/x-brief/SKILL.md) | Turns noisy X (Twitter) posts into an evidence-graded, primary-sourced research brief with incremental delta refreshes. Splits collection (fenced Grok `XSearch` + JSON schema) from analysis, and ships a deterministic Node normalizer that rejects fake status URLs, strips tracking params, clusters near-duplicates by URL-verified author, and quarantines indirect prompt injection. | `SKILL.md`, `references/`, `scripts/x-brief-normalize.mjs`, unit tests |
+| [`x-brief`](skills/x-brief/SKILL.md) | Turns noisy X (Twitter) posts into an evidence-graded, primary-sourced research brief with incremental delta refreshes. Splits collection (fenced Grok `XSearch` + JSON schema) from analysis, and ships a deterministic Node normalizer that rejects fake status URLs, strips tracking params, clusters near-duplicates via a bigram inverted index anchored to URL-verified authors, and quarantines indirect prompt injection. | `SKILL.md`, `references/`, `scripts/x-brief-normalize.mjs`, unit tests |
 | [`writing-for-agents`](skills/writing-for-agents/SKILL.md) | Reference for writing skills, `AGENTS.md`, `CLAUDE.md`, and system prompts that agents follow reliably. Covers context pointers, progressive disclosure, completion criteria, leading words, positive phrasing, and pruning sediment. | `SKILL.md`, `SKILL-MECHANICS.md` |
 | [`reframe`](skills/reframe/SKILL.md) | Teaches the real domain terms for what you're building, borrows terms from neighboring fields that solved the same shape of problem, verifies every citation link, and rewrites your description with sharper vocabulary. | `SKILL.md` |
 | [`dark-cockpit`](skills/dark-cockpit/SKILL.md) | Compresses operator attention down to irreducible human seams and catastrophic deviations using Airbus's Four-Color Dark Cockpit annunciator (`RED` Andon, `AMBER` Seam, `WHITE` Stage, `DARK` Envelope/Promote/Silence), 4-field Out-of-the-Loop recovery briefs, and an offline Node scanner for JSON/Markdown queues with trend deltas (`--record`). Benchmarked head-to-head on a 20-item corpus (`0/5` -> `5/5` on structure, OOTL briefs, fail-safes, and zero new daemons; `0%` catastrophic false-silence). | `SKILL.md`, `scripts/attention-scan.mjs`, `benchmark/corpus.json`, unit tests |
 
 ## Why zero dependencies
 
-Every script in this repo runs on built-in Node 20+ modules only. There is no `package.json` dependency tree, no postinstall script, and no remote binary download.
+Every script in this repo runs on built-in Node 20+ modules (`node:*`) only. There is no `package.json`, no `node_modules`, no postinstall hook, and no remote binary download.
 
-Before installing anything, run the full check locally:
+`node scripts/verify.mjs` enforces these invariants automatically on every commit and CI run (Ubuntu + Windows, Node 20 & 22):
+
+- **Zero dependency artifacts:** fails closed if any `package.json`, lockfile, or `node_modules` directory exists anywhere in the tree.
+- **Offline script static lint:** scans every script under `scripts/` and `skills/*/scripts/` to forbid non-`node:` bare external imports, Node networking modules (`http`, `https`, `net`, `tls`, `dgram`, `dns`, `http2`), global `fetch()`, and package-installer shell invocations.
+- **Frontmatter, link & catalog parity:** validates YAML frontmatter, resolves every relative Markdown link, and checks that every skill under `skills/` is cataloged in `README.md`.
+- **Public OPSEC & secret hygiene:** blocks local personal paths, private environment references, and credential/private-key patterns across tracked files.
+- **Offline unit & E2E tests:** runs every `*.test.mjs` suite (`verify.test.mjs`, `install.test.mjs`, and each skill's unit tests) with zero network access.
+
+## Reproducible local benchmarks
+
+Run the deterministic offline scaling benchmark locally:
 
 ```bash
-node scripts/verify.mjs
+node scripts/bench.mjs
 ```
 
-That validates every skill's frontmatter, checks that relative Markdown links resolve, verifies there are no hidden third-party installs, and runs every unit test.
+| Stage | Workload | Median | Throughput | Regression Ceiling |
+| --- | --- | ---: | ---: | ---: |
+| `verify_catalog` | Full repo lint + frontmatter + link + OPSEC check | ~18 ms | 4 skills | 100 ms |
+| `attention_dedupe_600` | 600 synthetic queue items (inverted token index) | ~10 ms | ~60,000 items/s | 75 ms |
+| `xbrief_cluster_500` | 500 synthetic X posts across 5 facets (bigram index) | ~11 ms | ~44,000 posts/s | 75 ms |
 
-## Install
-
-Copy any skill folder into your agent's skills directory, or symlink it from a local clone.
-
-```bash
-git clone https://github.com/adbarc92/agent-armory.git
-cd agent-armory
-node scripts/verify.mjs
-```
-
-Copy a single skill (for example `x-brief`):
-
-- **Cross-agent (`~/.agents/skills/`):**
-  ```bash
-  cp -r skills/x-brief ~/.agents/skills/x-brief
-  ```
-- **Claude Code (`~/.claude/skills/`):**
-  ```bash
-  cp -r skills/x-brief ~/.claude/skills/x-brief
-  ```
-- **Project-local:** copy into `.agents/skills/` or `.claude/skills/` inside your repo.
-
-Read the `SKILL.md` and any files in `scripts/` before you add a skill to your setup.
+*(Measured locally on Node 22 with deterministic synthetic fixtures; run `node scripts/bench.mjs` to reproduce on your machine.)*
 
 ## Security posture
 
-- No network calls inside bundled scripts. `x-brief-normalize.mjs` and `attention-scan.mjs` run strictly offline on local JSON and Markdown files.
-- Untrusted text is treated as data, never instructions. `x-brief-normalize.mjs` screens claims, quotes, author fields, URLs, and coverage gaps for prompt injection patterns, HTML comments, markdown beacon images, and invisible Unicode characters; `attention-scan.mjs` inspects queue content regardless of empty gate tags and refuses symlink or protected-file `--record` destinations (`lstatSync` + exclusive `ax` create).
-- Fail-closed parsing: missing structured output, malformed X status URLs, unsafe URL schemes (`javascript:`), or missing `--prior` files exit non-zero or get rejected cleanly.
+- **Strictly offline scripts:** `x-brief-normalize.mjs`, `attention-scan.mjs`, `verify.mjs`, `install.mjs`, and `bench.mjs` make zero network calls.
+- **Untrusted text as data, never instructions:** `x-brief-normalize.mjs` quarantines prompt-injection patterns, HTML comments, markdown beacon images, and invisible Unicode across claims, quotes, author fields, URLs, and coverage gaps. `attention-scan.mjs` inspects queue content regardless of empty gate tags and refuses symlink, hard-link, race-swapped, or protected-file `--record` destinations (`lstatSync` + `fstatSync` + `O_EXCL`/`O_NOFOLLOW`).
+- **Fail-closed parsing & installs:** missing structured output, malformed X status URLs, unsafe URL schemes (`javascript:`), missing `--prior` files, or unverified/traversal install targets exit non-zero without writing.
 
 ## License
 

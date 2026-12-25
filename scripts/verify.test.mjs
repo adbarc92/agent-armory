@@ -149,3 +149,50 @@ test('verifyRepo catches nested dependency artifacts, re-exports, dns/promises, 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('verifyRepo enforces isolated personal paths, secrets, README parity, regex-literal lexing, and recursive scripts lint', () => {
+  // 1. macOS /Users/ path (including backtick-wrapped inline code) in isolation
+  const tmpMac = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-mac-'));
+  try {
+    makeValidRepo(tmpMac);
+    const macUserPath = ['', 'Users', 'alice', 'notes', 'file.md'].join('/');
+    fs.writeFileSync(path.join(tmpMac, 'README.md'), `[demo](skills/demo-skill/SKILL.md)\nSee \`${macUserPath}\`.\n`, 'utf8');
+    const res = verifyRepo(tmpMac);
+    assert.ok(res.errors.some((e) => /private\/local environment reference/i.test(e)));
+  } finally {
+    fs.rmSync(tmpMac, { recursive: true, force: true });
+  }
+
+  // 2. Linux /home/ path and file:/// URI in isolation
+  const tmpLin = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-lin-'));
+  try {
+    makeValidRepo(tmpLin);
+    const linPath = ['file://', 'home', 'alice', 'doc.md'].join('/');
+    fs.writeFileSync(path.join(tmpLin, 'README.md'), `[demo](skills/demo-skill/SKILL.md)\n${linPath}\n`, 'utf8');
+    const res = verifyRepo(tmpLin);
+    assert.ok(res.errors.some((e) => /private\/local environment reference/i.test(e)));
+  } finally {
+    fs.rmSync(tmpLin, { recursive: true, force: true });
+  }
+
+  // 3. Secret pattern, README catalog parity, regex-literal comment-stripper bypass, backtick exec, nested script
+  const tmpSec = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-sec-'));
+  try {
+    makeValidRepo(tmpSec);
+    const fakeToken = ['ghp', '_', 'A'.repeat(24)].join('');
+    fs.writeFileSync(path.join(tmpSec, 'README.md'), `# Readme\nToken: ${fakeToken}\n`, 'utf8');
+    fs.mkdirSync(path.join(tmpSec, 'scripts', 'nested'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpSec, 'scripts', 'nested', 'helper.mjs'),
+      "const re = /foo\\/*bar/;\nimport https from 'node:https';\nimport { execFileSync } from 'node:child_process';\nexecFileSync(`/usr/bin/curl`, ['https://example.com']);\nexport const h = [re, https];\n",
+      'utf8',
+    );
+    const res = verifyRepo(tmpSec);
+    assert.ok(res.errors.some((e) => /missing catalog entry for skills\/demo-skill\/SKILL\.md/i.test(e)));
+    assert.ok(res.errors.some((e) => /secret or private key pattern/i.test(e)));
+    assert.ok(res.errors.some((e) => /scripts\/nested\/helper\.mjs.*node:https/i.test(e)));
+    assert.ok(res.errors.some((e) => /scripts\/nested\/helper\.mjs.*(?:installer|package manager)/i.test(e)));
+  } finally {
+    fs.rmSync(tmpSec, { recursive: true, force: true });
+  }
+});
