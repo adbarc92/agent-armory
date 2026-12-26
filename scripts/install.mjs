@@ -163,13 +163,15 @@ export function installSkills({
     if (!isInsideDir(destRoot, dstDir)) {
       throw new Error(`Refused destination escaping target directory: ${dstDir}`);
     }
-    if (isInsideDir(srcDir, destRoot) || pathsOverlap(srcDir, dstDir)) {
+    const normSrc = process.platform === 'win32' ? path.resolve(srcDir).toLowerCase() : path.resolve(srcDir);
+    const normDestRoot = process.platform === 'win32' ? path.resolve(destRoot).toLowerCase() : path.resolve(destRoot);
+    if (normDestRoot === normSrc || isInsideDir(normSrc, normDestRoot) || pathsOverlap(srcDir, dstDir)) {
       throw new Error(`Refused destination overlapping source skill directory: ${dstDir}`);
     }
     const existingStat = assertNotSymlink(dstDir, fsApi);
     const exists = existingStat !== null;
     if (exists && !existingStat.isDirectory()) {
-      throw new Error(`Destination exists and is not a directory: ${dstDir}`);
+      throw new Error(`Refused to overwrite non-directory destination: ${dstDir}`);
     }
     if (exists && !force && !dryRun) {
       throw new Error(`Destination already exists: ${dstDir} (re-run with --force to overwrite)`);
@@ -215,16 +217,34 @@ export function installSkills({
       s.committed = true;
     }
   } catch (err) {
-    // Roll back in reverse order so prior installations are restored intact.
+    // Roll back in reverse order so prior installations are restored intact; surface any rollback failure.
+    const rollbackFailures = [];
     for (let i = staged.length - 1; i >= 0; i--) {
       const s = staged[i];
       if (s.committed) {
-        try { fsApi.rmSync(s.dstDir, { recursive: true, force: true }); } catch {}
+        try {
+          fsApi.rmSync(s.dstDir, { recursive: true, force: true });
+        } catch (rbErr) {
+          rollbackFailures.push(`remove ${s.dstDir}: ${rbErr?.message || rbErr}`);
+        }
       }
       if (s.backupDir) {
-        try { fsApi.renameSync(s.backupDir, s.dstDir); } catch {}
+        try {
+          fsApi.renameSync(s.backupDir, s.dstDir);
+        } catch (rbErr) {
+          rollbackFailures.push(`restore ${s.backupDir} -> ${s.dstDir}: ${rbErr?.message || rbErr}`);
+        }
       }
-      try { fsApi.rmSync(s.stageDir, { recursive: true, force: true }); } catch {}
+      try {
+        fsApi.rmSync(s.stageDir, { recursive: true, force: true });
+      } catch (rbErr) {
+        rollbackFailures.push(`cleanup ${s.stageDir}: ${rbErr?.message || rbErr}`);
+      }
+    }
+    if (rollbackFailures.length > 0) {
+      throw new Error(
+        `${err?.message || err} (rollback incomplete; retained backups/errors: ${rollbackFailures.join('; ')})`,
+      );
     }
     throw err;
   }
