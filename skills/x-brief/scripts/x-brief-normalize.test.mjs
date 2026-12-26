@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
 import {
   canonicalizeUrl,
   canonicalizeXUrl,
@@ -384,4 +385,26 @@ test('CLI fails closed on missing structured output or missing --prior file and 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('normalizeHarvest clusters 300 identical unlinked posts in linear time without quadratic blowup', () => {
+  const items = [];
+  for (let i = 0; i < 300; i++) {
+    items.push({
+      claim: 'Repeated viral claim about speculative decoding batch size throughput on local GPUs.',
+      x_url: `https://x.com/User${i}/status/${700000000000000n + BigInt(i)}`,
+      author_handle: `@User${i}`,
+      author_signal: 'practitioner',
+      date: '2026-12-24',
+      primary_url: null,
+      evidence_type: 'discussion',
+      quote: 'Speculative decoding cuts latency on local GPUs.',
+    });
+  }
+  const t0 = performance.now();
+  const out = normalizeHarvest([{ topic: 'SpecDec', domain: 'ai-ml', facet: 'prod', window_days: 7, queries_run: ['q1'], items, gaps: [] }]);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(out.counts.clusters, 1);
+  assert.equal(out.clusters[0].independent_authors, 300);
+  assert.ok(elapsedMs < 500, `Expected linear-time clustering (<500ms), got ${elapsedMs.toFixed(1)}ms`);
 });

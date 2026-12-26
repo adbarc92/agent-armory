@@ -31,9 +31,9 @@ export function resolveTargetDir(target, { homeDir = os.homedir(), cwd = process
   }
 }
 
-function assertNotSymlink(targetPath) {
+function assertNotSymlink(targetPath, fsApi = fs) {
   try {
-    const st = fs.lstatSync(targetPath);
+    const st = fsApi.lstatSync(targetPath);
     if (st.isSymbolicLink()) {
       throw new Error(`Refused to write through symlink: ${targetPath}`);
     }
@@ -44,11 +44,11 @@ function assertNotSymlink(targetPath) {
   }
 }
 
-function assertNoSymlinkBelow(baseDir, targetPath) {
+function assertNoSymlinkBelow(baseDir, targetPath, fsApi = fs) {
   const base = path.resolve(baseDir);
   let cur = path.resolve(targetPath);
   while (cur !== base) {
-    assertNotSymlink(cur);
+    assertNotSymlink(cur, fsApi);
     const parent = path.dirname(cur);
     if (parent === cur) break;
     cur = parent;
@@ -60,33 +60,53 @@ function isInsideDir(rootDir, candidate) {
   return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-function copyFileNoFollow(src, dst) {
-  assertNotSymlink(dst);
-  const data = fs.readFileSync(src);
-  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
-  const fd = fs.openSync(dst, flags, 0o644);
-  try {
-    fs.writeSync(fd, data, 0, data.length, 0);
-  } finally {
-    fs.closeSync(fd);
+function pathsOverlap(a, b) {
+  const ra = path.resolve(a);
+  const rb = path.resolve(b);
+  const normA = process.platform === 'win32' ? ra.toLowerCase() : ra;
+  const normB = process.platform === 'win32' ? rb.toLowerCase() : rb;
+  if (normA === normB) return true;
+  return isInsideDir(normA, normB) || isInsideDir(normB, normA);
+}
+
+export function writeAllSync(fd, buffer, fsApi = fs) {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const written = fsApi.writeSync(fd, buffer, offset, buffer.length - offset, offset);
+    if (written <= 0) {
+      throw new Error(`Short write: wrote ${offset} of ${buffer.length} bytes`);
+    }
+    offset += written;
   }
 }
 
-function copyDirRecursive(srcDir, dstDir) {
-  assertNotSymlink(dstDir);
-  fs.mkdirSync(dstDir, { recursive: true });
+function copyFileNoFollow(src, dst, fsApi = fs) {
+  assertNotSymlink(dst, fsApi);
+  const data = fsApi.readFileSync(src);
+  const flags = fsApi.constants.O_WRONLY | fsApi.constants.O_CREAT | fsApi.constants.O_EXCL | (fsApi.constants.O_NOFOLLOW || 0);
+  const fd = fsApi.openSync(dst, flags, 0o644);
+  try {
+    writeAllSync(fd, data, fsApi);
+  } finally {
+    fsApi.closeSync(fd);
+  }
+}
+
+function copyDirRecursive(srcDir, dstDir, fsApi = fs) {
+  assertNotSymlink(dstDir, fsApi);
+  fsApi.mkdirSync(dstDir, { recursive: true });
   let filesCopied = 0;
-  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+  for (const entry of fsApi.readdirSync(srcDir, { withFileTypes: true })) {
     const src = path.join(srcDir, entry.name);
     const dst = path.join(dstDir, entry.name);
     if (entry.isSymbolicLink()) {
       throw new Error(`Refused to copy symlink source: ${src}`);
     }
     if (entry.isDirectory()) {
-      assertNotSymlink(dst);
-      filesCopied += copyDirRecursive(src, dst);
+      assertNotSymlink(dst, fsApi);
+      filesCopied += copyDirRecursive(src, dst, fsApi);
     } else if (entry.isFile()) {
-      copyFileNoFollow(src, dst);
+      copyFileNoFollow(src, dst, fsApi);
       filesCopied += 1;
     }
   }
@@ -103,6 +123,7 @@ export function installSkills({
   force = false,
   homeDir = os.homedir(),
   cwd = process.cwd(),
+  fsApi = fs,
 } = {}) {
   const report = verifyRepo(rootDir);
   if (report.errors.length > 0) {
@@ -128,13 +149,13 @@ export function installSkills({
 
   const destRoot = resolveTargetDir(target, { homeDir, cwd, dest });
   if (dest) {
-    assertNotSymlink(destRoot);
+    assertNotSymlink(destRoot, fsApi);
   } else {
     const baseDir = target === 'project' ? cwd : homeDir;
-    assertNoSymlinkBelow(baseDir, destRoot);
+    assertNoSymlinkBelow(baseDir, destRoot, fsApi);
   }
 
-  // Pre-flight validate every target before writing any file to disk.
+  // Pre-flight validate every target (containment, overlap, symlink, existence) before writing anything.
   const plan = [];
   for (const name of requested) {
     const srcDir = byName.get(name).dir;
@@ -142,7 +163,10 @@ export function installSkills({
     if (!isInsideDir(destRoot, dstDir)) {
       throw new Error(`Refused destination escaping target directory: ${dstDir}`);
     }
-    const existingStat = assertNotSymlink(dstDir);
+    if (pathsOverlap(srcDir, destRoot) || pathsOverlap(srcDir, dstDir)) {
+      throw new Error(`Refused destination overlapping source skill directory: ${dstDir}`);
+    }
+    const existingStat = assertNotSymlink(dstDir, fsApi);
     const exists = existingStat !== null;
     if (exists && !force && !dryRun) {
       throw new Error(`Destination already exists: ${dstDir} (re-run with --force to overwrite)`);
@@ -158,21 +182,56 @@ export function installSkills({
     return { destRoot, installed };
   }
 
-  fs.mkdirSync(destRoot, { recursive: true });
-  for (const step of plan) {
-    const stageDir = fs.mkdtempSync(path.join(destRoot, `.armory-stage-${step.name}-`));
-    try {
-      const files = copyDirRecursive(step.srcDir, stageDir);
-      if (step.exists && force) {
-        assertNotSymlink(step.dstDir);
-        fs.rmSync(step.dstDir, { recursive: true, force: true });
-      }
-      fs.renameSync(stageDir, step.dstDir);
-      installed.push({ name: step.name, destination: step.dstDir, files, dryRun: false, overwritten: step.exists });
-    } catch (err) {
-      fs.rmSync(stageDir, { recursive: true, force: true });
-      throw err;
+  fsApi.mkdirSync(destRoot, { recursive: true });
+
+  // Phase 1: stage ALL requested skills first; if any copy fails, clean up all staging dirs with zero commits.
+  const staged = [];
+  try {
+    for (const step of plan) {
+      const stageDir = fsApi.mkdtempSync(path.join(destRoot, `.armory-stage-${step.name}-`));
+      staged.push({ ...step, stageDir, files: 0, backupDir: null, committed: false });
+      staged[staged.length - 1].files = copyDirRecursive(step.srcDir, stageDir, fsApi);
     }
+  } catch (err) {
+    for (const s of staged) {
+      fsApi.rmSync(s.stageDir, { recursive: true, force: true });
+    }
+    throw err;
+  }
+
+  // Phase 2: publish all staged skills atomically with recoverable backups; roll back everything on failure.
+  try {
+    for (const s of staged) {
+      if (s.exists && force) {
+        assertNotSymlink(s.dstDir, fsApi);
+        const backupDir = path.join(destRoot, `.armory-backup-${s.name}-${process.pid}-${Date.now()}`);
+        fsApi.renameSync(s.dstDir, backupDir);
+        s.backupDir = backupDir;
+      }
+      fsApi.renameSync(s.stageDir, s.dstDir);
+      s.committed = true;
+    }
+  } catch (err) {
+    // Roll back in reverse order so prior installations are restored intact.
+    for (let i = staged.length - 1; i >= 0; i--) {
+      const s = staged[i];
+      if (s.committed) {
+        try { fsApi.rmSync(s.dstDir, { recursive: true, force: true }); } catch {}
+      }
+      if (s.backupDir) {
+        try { fsApi.renameSync(s.backupDir, s.dstDir); } catch {}
+      }
+      try { fsApi.rmSync(s.stageDir, { recursive: true, force: true }); } catch {}
+    }
+    throw err;
+  }
+
+  // Phase 3: all replacements committed — remove backups.
+  for (const s of staged) {
+    if (s.backupDir) {
+      fsApi.rmSync(s.backupDir, { recursive: true, force: true });
+    }
+    installed.push({ name: s.name, destination: s.dstDir, files: s.files, dryRun: false, overwritten: s.exists });
   }
 
   return { destRoot, installed };

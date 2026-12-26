@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { installSkills, resolveTargetDir } from './install.mjs';
+import { installSkills, resolveTargetDir, writeAllSync } from './install.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -79,6 +79,12 @@ test('installSkills rejects path traversal skill names, unknown skills, and fail
     const rootDry = installSkills({ rootDir: ROOT, skills: ['reframe'], dest: fsRoot, dryRun: true });
     assert.equal(rootDry.installed[0].destination, path.join(fsRoot, 'reframe'));
 
+    // Reject overlapping destination inside source skill directory
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: path.join(ROOT, 'skills', 'reframe'), dryRun: true }),
+      /overlapping source skill directory/,
+    );
+
     const badRepo = path.join(tmp, 'bad-repo');
     fs.mkdirSync(path.join(badRepo, 'skills', 'broken'), { recursive: true });
     fs.writeFileSync(path.join(badRepo, 'package.json'), '{}', 'utf8');
@@ -108,6 +114,75 @@ test('install CLI --list --json and --all --dest work end-to-end', () => {
     for (const item of out.installed) {
       assert.equal(fs.existsSync(path.join(item.destination, 'SKILL.md')), true);
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('writeAllSync handles partial writes until entire buffer is written and throws on zero-byte progress', () => {
+  const buf = Buffer.from('hello-agent-armory');
+  const chunks = [];
+  const fakeFs = {
+    writeSync(_fd, b, off, len) {
+      const n = Math.min(len, 4);
+      chunks.push(b.subarray(off, off + n));
+      return n;
+    },
+  };
+  writeAllSync(1, buf, fakeFs);
+  assert.equal(Buffer.concat(chunks).toString('utf8'), 'hello-agent-armory');
+
+  assert.throws(
+    () => writeAllSync(1, buf, { writeSync: () => 0 }),
+    /Short write/,
+  );
+});
+
+test('installSkills rolls back --force backup if rename fails and commits zero skills if staging fails', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-rollback-'));
+  try {
+    const dest = path.join(tmp, 'skills');
+    const existingSkill = path.join(dest, 'reframe');
+    fs.mkdirSync(existingSkill, { recursive: true });
+    fs.writeFileSync(path.join(existingSkill, 'SENTINEL.txt'), 'original-install', 'utf8');
+
+    // Simulate rename failure right after moving existing install to backup
+    let renameCalls = 0;
+    const failingRenameFs = {
+      ...fs,
+      renameSync(from, to) {
+        renameCalls += 1;
+        if (renameCalls === 2) {
+          throw new Error('EBUSY: simulated rename failure');
+        }
+        return fs.renameSync(from, to);
+      },
+    };
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest, force: true, fsApi: failingRenameFs }),
+      /EBUSY: simulated rename failure/,
+    );
+    assert.equal(fs.readFileSync(path.join(existingSkill, 'SENTINEL.txt'), 'utf8'), 'original-install');
+    const leftoverStages = fs.readdirSync(dest).filter((n) => n.startsWith('.armory-'));
+    assert.deepEqual(leftoverStages, []);
+
+    // Simulate mid-staging read failure on second skill -> first skill must NOT be published
+    const dest2 = path.join(tmp, 'atomic-multi');
+    let readCount = 0;
+    const failingStageFs = {
+      ...fs,
+      readFileSync(p, ...args) {
+        readCount += 1;
+        if (readCount >= 2) throw new Error('ENOSPC: simulated copy error');
+        return fs.readFileSync(p, ...args);
+      },
+    };
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe', 'dark-cockpit'], dest: dest2, fsApi: failingStageFs }),
+      /ENOSPC: simulated copy error/,
+    );
+    assert.equal(fs.existsSync(path.join(dest2, 'reframe')), false);
+    assert.equal(fs.existsSync(path.join(dest2, 'dark-cockpit')), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
