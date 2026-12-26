@@ -61,6 +61,36 @@
       "size": "S"
     },
     {
+      "id": "AA-PUBLIC-POLISH",
+      "title": "Public OSS launch polish: verify-first installer, OPSEC/secret gates, and O(N) script benchmarks",
+      "kind": "task",
+      "source": "docs/STATUS.md",
+      "status": "done",
+      "deps": [
+        {
+          "on": "AA-LINT-CI",
+          "hard": true,
+          "why": "Builds on the offline skill-lint verifier"
+        }
+      ],
+      "writes": [
+        "scripts/verify.mjs",
+        "scripts/verify.test.mjs",
+        "scripts/install.mjs",
+        "scripts/install.test.mjs",
+        "scripts/bench.mjs",
+        "skills/dark-cockpit/scripts/attention-scan.mjs",
+        "skills/x-brief/scripts/x-brief-normalize.mjs",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/STATUS.md"
+      ],
+      "done_when": "node scripts/verify.mjs (26/26 tests) and node scripts/bench.mjs pass with 0 OPSEC/secret leaks and O(N) script scaling",
+      "verify": "node scripts/verify.mjs && node scripts/bench.mjs",
+      "undo": "cheap",
+      "size": "M"
+    },
+    {
       "id": "AA-NEXT-SKILLS",
       "title": "Curate and ship next batch of public zero-dependency skills",
       "kind": "decision",

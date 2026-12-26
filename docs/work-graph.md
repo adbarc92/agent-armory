@@ -61,6 +61,17 @@ Solid arrow = hard dep (blocks). Dashed = soft dep (preferred order). Hexagon = 
 - **Verify:** `node scripts/verify.mjs`
 - **Undo:** cheap
 
+### AA-PUBLIC-POLISH — Public OSS launch polish: verify-first installer, OPSEC/secret gates, and O(N) script benchmarks
+
+- **Kind / status:** task · done · size M
+- **Source:** docs/STATUS.md
+- **Depends on:**
+  - AA-LINT-CI (hard): Builds on the offline skill-lint verifier
+- **Writes:** scripts/verify.mjs, scripts/verify.test.mjs, scripts/install.mjs, scripts/install.test.mjs, scripts/bench.mjs, skills/dark-cockpit/scripts/attention-scan.mjs, skills/x-brief/scripts/x-brief-normalize.mjs, .github/workflows/ci.yml, README.md, docs/STATUS.md
+- **Done when:** `node scripts/verify.mjs` (26/26 tests) and `node scripts/bench.mjs` pass with 0 OPSEC/secret leaks and O(N) script scaling
+- **Verify:** `node scripts/verify.mjs && node scripts/bench.mjs`
+- **Undo:** cheap
+
 ### AA-NEXT-SKILLS — Curate and ship next batch of public zero-dependency skills
 
 - **Kind / status:** decision · ready · size S
