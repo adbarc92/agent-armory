@@ -165,6 +165,7 @@ export function findSuspectedDuplicates(items) {
   const kept = [];
   const keptToks = [];
   const branchIndex = new Map();
+  const slugIndex = new Map();
   const wordIndex = new Map();
   const dups = [];
 
@@ -184,9 +185,24 @@ export function findSuspectedDuplicates(items) {
       const bucket = branchIndex.get(b);
       if (bucket) for (const idx of bucket) candidateSet.add(idx);
     }
-    for (const w of aTok.words) {
-      const bucket = wordIndex.get(w);
+    for (const s of aTok.compoundSlugs) {
+      const bucket = slugIndex.get(s);
       if (bucket) for (const idx of bucket) candidateSet.add(idx);
+    }
+    // Exact All-Pairs Prefix Filtering for non-branch, non-slug matches:
+    // - |words| < 2 cannot satisfy >=2 shared words.
+    // - 2 <= |words| <= 5 requires >=2 shared words -> skipping the 1 highest-df word guarantees >=1 hit.
+    // - |words| >= 6 requires >=3 shared words (since 2/6 < 0.35 Jaccard) -> skipping the 2 highest-df words guarantees >=1 hit.
+    if (aTok.words.size >= 2) {
+      const skip = aTok.words.size >= 6 ? 2 : 1;
+      const sortedWords = [...aTok.words].sort(
+        (x, y) => (wordIndex.get(x)?.length || 0) - (wordIndex.get(y)?.length || 0),
+      );
+      const probeLimit = sortedWords.length - skip;
+      for (let i = 0; i < probeLimit; i++) {
+        const bucket = wordIndex.get(sortedWords[i]);
+        if (bucket) for (const idx of bucket) candidateSet.add(idx);
+      }
     }
 
     let best = null;
@@ -241,6 +257,7 @@ export function findSuspectedDuplicates(items) {
       kept.push(item);
       keptToks.push(aTok);
       for (const b of aTok.branchRefs) indexAdd(branchIndex, b, cIdx);
+      for (const s of aTok.compoundSlugs) indexAdd(slugIndex, s, cIdx);
       for (const w of aTok.words) indexAdd(wordIndex, w, cIdx);
     }
   }

@@ -216,3 +216,67 @@ test('installSkills rolls back --force backup on rename failure, surfaces incomp
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('installSkills rejects symlinked ancestors for explicit --dest and skips nested .git directories', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-anc-'));
+  try {
+    // 1. Symlinked ancestor under explicit --dest (via injected fsApi so it works on all OSes without symlink privileges)
+    const linkAncestor = path.join(tmp, 'link-parent');
+    const nestedDest = path.join(linkAncestor, 'child-dir');
+    const symlinkAncestorFs = {
+      ...fs,
+      lstatSync(p) {
+        if (path.resolve(p) === path.resolve(linkAncestor)) {
+          return { isSymbolicLink: () => true, isDirectory: () => false };
+        }
+        return fs.lstatSync(p);
+      },
+    };
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: nestedDest, dryRun: true, fsApi: symlinkAncestorFs }),
+      /Refused to write through symlink/,
+    );
+
+    // 2. Canonical overlap check catches symlink alias pointing at source skill directory
+    const aliasDest = path.join(tmp, 'alias-dest');
+    const aliasFs = {
+      ...fs,
+      lstatSync(p) {
+        if (path.resolve(p) === path.resolve(aliasDest)) return { isSymbolicLink: () => false, isDirectory: () => true };
+        return fs.lstatSync(p);
+      },
+      realpathSync(p) {
+        if (path.resolve(p) === path.resolve(aliasDest)) return path.join(ROOT, 'skills', 'reframe');
+        return fs.realpathSync(p);
+      },
+    };
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: aliasDest, dryRun: true, fsApi: aliasFs }),
+      /overlapping source skill directory/,
+    );
+
+    // 3. Nested .git directory inside a skill is skipped by copyDirRecursive (parity with verify.mjs)
+    const miniRepo = path.join(tmp, 'mini-repo');
+    const skillDir = path.join(miniRepo, 'skills', 'demo-skill');
+    fs.mkdirSync(path.join(skillDir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(skillDir, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(miniRepo, 'README.md'), '# Demo\n\n- [demo-skill](skills/demo-skill/SKILL.md)\n', 'utf8');
+    fs.writeFileSync(
+      path.join(skillDir, 'SKILL.md'),
+      '---\nname: demo-skill\ndescription: Demo skill for git exclusion test.\n---\n\n# Demo Skill\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(skillDir, 'scripts', 'demo.test.mjs'),
+      "import test from 'node:test';\ntest('demo', () => {});\n",
+      'utf8',
+    );
+    fs.writeFileSync(path.join(skillDir, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n', 'utf8');
+    const outDest = path.join(tmp, 'installed-mini');
+    installSkills({ rootDir: miniRepo, skills: ['demo-skill'], dest: outDest });
+    assert.equal(fs.existsSync(path.join(outDest, 'demo-skill', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(outDest, 'demo-skill', '.git')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

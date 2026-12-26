@@ -428,4 +428,24 @@ test('normalizeHarvest clusters 300 identical unlinked posts in linear time with
   assert.equal(varOut.counts.clusters, 1);
   assert.equal(varOut.clusters[0].independent_authors, 300);
   assert.ok(varMs < 500, `Expected linear-time variant clustering (<500ms), got ${varMs.toFixed(1)}ms`);
+
+  // Identical claim text with 300 distinct resolved primary URLs must stay separate clusters in linear time
+  const distinctUrlItems = [];
+  for (let i = 0; i < 300; i++) {
+    distinctUrlItems.push({
+      claim: 'Repeated viral claim about speculative decoding batch size throughput on local GPUs.',
+      x_url: `https://x.com/UrlUser${i}/status/${720000000000000n + BigInt(i)}`,
+      author_handle: `@UrlUser${i}`,
+      author_signal: 'practitioner',
+      date: '2026-12-24',
+      primary_url: `https://example.org/post/${i}`,
+      evidence_type: 'benchmark',
+      quote: 'Speculative decoding cuts latency on local GPUs.',
+    });
+  }
+  const t2 = performance.now();
+  const distinctOut = normalizeHarvest([{ topic: 'SpecDec', domain: 'ai-ml', facet: 'prod', window_days: 7, queries_run: ['q1'], items: distinctUrlItems, gaps: [] }]);
+  const distinctMs = performance.now() - t2;
+  assert.equal(distinctOut.counts.clusters, 300);
+  assert.ok(distinctMs < 500, `Expected linear-time distinct-URL clustering (<500ms), got ${distinctMs.toFixed(1)}ms`);
 });

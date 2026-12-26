@@ -22,11 +22,12 @@ function buildSyntheticQueue(total = 600) {
   const items = [];
   for (let i = 0; i < total - 50; i++) {
     const tag = String(i).padStart(4, '0');
+    // Every unrelated item shares common tokens ("release", "production") to exercise prefix filtering.
     items.push({
       id: `item-${tag}`,
       channel: i % 2 === 0 ? 'reviews' : 'tasks',
       gates: [],
-      title: `alpha${tag} beta${tag} gamma${tag} delta${tag} epsilon${tag}`,
+      title: `release production alpha${tag} beta${tag} gamma${tag} delta${tag}`,
     });
   }
   for (let d = 0; d < 25; d++) {
