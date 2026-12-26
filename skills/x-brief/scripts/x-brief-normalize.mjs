@@ -329,32 +329,58 @@ export function normalizeHarvest(reports, { prior = null } = {}) {
   }
 
   // Cluster by canonical resolved primary_url or near-duplicate claim/quote overlap
-  // using an inverted bigram index (exact >=3 shared bigram prefilter, preserving cluster order).
-  // Deduplicate identical bigram signatures per cluster so repeated unlinked posts stay O(N).
+  // using URL-partitioned cluster-level bigram inverted indexes (unlinked vs linked).
+  // When an item carries a resolved primary_url that missed exact byPrimaryUrl lookup,
+  // it can ONLY merge into an unlinked cluster, preventing O(N^2) scans across distinct-URL
+  // posts sharing identical claim text while preserving exact earliest-cluster matching.
   const clusters = [];
   const byPrimaryUrl = new Map();
-  const bigramIndex = new Map();
-  const indexedItems = [];
+  const unlinkedBigramClusters = new Map();
+  const linkedBigramClusters = new Map();
 
-  const featureSignature = (feat) => {
-    const parts = [...feat.bigrams].sort();
-    return parts.join('\x1f');
+  const addClusterBigram = (indexMap, bg, clusterIdx) => {
+    let bucket = indexMap.get(bg);
+    if (!bucket) {
+      bucket = [];
+      indexMap.set(bg, bucket);
+    }
+    bucket.push(clusterIdx);
   };
 
-  const indexItemBigrams = (clusterIdx, item) => {
+  const indexClusterBigrams = (clusterIdx, item) => {
     const c = clusters[clusterIdx];
-    const sig = featureSignature(item._feat);
-    if (c._featSigs.has(sig)) return;
-    c._featSigs.add(sig);
-    const itemId = indexedItems.length;
-    indexedItems.push({ clusterIdx, item });
+    const indexMap = c._resolved ? linkedBigramClusters : unlinkedBigramClusters;
     for (const bg of item._feat.bigrams) {
-      let bucket = bigramIndex.get(bg);
-      if (!bucket) {
-        bucket = [];
-        bigramIndex.set(bg, bucket);
+      if (c._bigrams.has(bg)) continue;
+      c._bigrams.add(bg);
+      addClusterBigram(indexMap, bg, clusterIdx);
+    }
+  };
+
+  const promoteClusterToLinked = (clusterIdx) => {
+    const c = clusters[clusterIdx];
+    if (c._resolved) return;
+    c._resolved = true;
+    for (const bg of c._bigrams) {
+      const uBucket = unlinkedBigramClusters.get(bg);
+      if (uBucket) {
+        const pos = uBucket.indexOf(clusterIdx);
+        if (pos !== -1) uBucket.splice(pos, 1);
+        if (uBucket.length === 0) unlinkedBigramClusters.delete(bg);
       }
-      bucket.push(itemId);
+      addClusterBigram(linkedBigramClusters, bg, clusterIdx);
+    }
+  };
+
+  const accumulateHits = (indexMap, bigrams, clusterShared, eligible) => {
+    for (const bg of bigrams) {
+      const bucket = indexMap.get(bg);
+      if (!bucket) continue;
+      for (const cIdx of bucket) {
+        const nextCount = (clusterShared.get(cIdx) || 0) + 1;
+        clusterShared.set(cIdx, nextCount);
+        if (nextCount === 3) eligible.push(cIdx);
+      }
     }
   };
 
@@ -363,26 +389,20 @@ export function normalizeHarvest(reports, { prior = null } = {}) {
     let target = itemResolved ? (byPrimaryUrl.get(item.primary_url) || null) : null;
     let targetIdx = target ? target._idx : -1;
     if (!target && item._feat.bigrams.size >= 3) {
-      const sharedCounts = new Map();
-      for (const bg of item._feat.bigrams) {
-        const bucket = bigramIndex.get(bg);
-        if (!bucket) continue;
-        for (const itemId of bucket) {
-          sharedCounts.set(itemId, (sharedCounts.get(itemId) || 0) + 1);
-        }
+      const clusterShared = new Map();
+      const eligible = [];
+      accumulateHits(unlinkedBigramClusters, item._feat.bigrams, clusterShared, eligible);
+      if (!itemResolved) {
+        accumulateHits(linkedBigramClusters, item._feat.bigrams, clusterShared, eligible);
       }
-      let bestClusterIdx = Infinity;
-      for (const [itemId, sharedBigrams] of sharedCounts) {
-        if (sharedBigrams < 3) continue;
-        const cand = indexedItems[itemId];
-        if (cand.clusterIdx >= bestClusterIdx) continue;
-        const c = clusters[cand.clusterIdx];
-        const cResolved = Boolean(c.primary_url && !c.unresolved_shortlink);
-        if (cResolved && itemResolved && c.primary_url !== item.primary_url) continue;
-        if (isNearDuplicate(cand.item._feat, item._feat)) {
-          bestClusterIdx = cand.clusterIdx;
+      if (eligible.length > 1) eligible.sort((a, b) => a - b);
+      for (const cIdx of eligible) {
+        const c = clusters[cIdx];
+        if (c._resolved && itemResolved && c.primary_url !== item.primary_url) continue;
+        if (c._items.some((existing) => isNearDuplicate(existing._feat, item._feat))) {
           target = c;
-          targetIdx = cand.clusterIdx;
+          targetIdx = cIdx;
+          break;
         }
       }
     }
@@ -390,7 +410,8 @@ export function normalizeHarvest(reports, { prior = null } = {}) {
       targetIdx = clusters.length;
       target = {
         _idx: targetIdx,
-        _featSigs: new Set(),
+        _bigrams: new Set(),
+        _resolved: itemResolved,
         primary_url: item.primary_url,
         unresolved_shortlink: item.unresolved_shortlink,
         _items: [item],
@@ -399,13 +420,14 @@ export function normalizeHarvest(reports, { prior = null } = {}) {
       if (itemResolved) byPrimaryUrl.set(item.primary_url, target);
     } else {
       target._items.push(item);
-      if ((!target.primary_url || target.unresolved_shortlink) && itemResolved) {
+      if (!target._resolved && itemResolved) {
         target.primary_url = item.primary_url;
         target.unresolved_shortlink = false;
+        promoteClusterToLinked(targetIdx);
         byPrimaryUrl.set(item.primary_url, target);
       }
     }
-    indexItemBigrams(targetIdx, item);
+    indexClusterBigrams(targetIdx, item);
   }
 
   const outClusters = clusters.map((c) => {

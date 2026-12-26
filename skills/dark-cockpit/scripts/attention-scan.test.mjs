@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
 import {
   parseMarkdownChecklist,
   detectRiskFlags,
@@ -158,4 +159,28 @@ test('appendTrendRowSafe aborts on dev/ino replacement race without writing', ()
   if (fs.constants.O_NOFOLLOW) {
     assert.equal((seenFlags & fs.constants.O_NOFOLLOW) !== 0, true, 'must pass O_NOFOLLOW when supported');
   }
+});
+
+test('findSuspectedDuplicates stays linear on common-token non-duplicate queues and preserves slug+word matches', () => {
+  const items = [];
+  for (let i = 0; i < 600; i++) {
+    const tag = String(i).padStart(4, '0');
+    items.push({
+      id: `common-${tag}`,
+      title: `release production alpha${tag} beta${tag} gamma${tag} delta${tag}`,
+    });
+  }
+  const t0 = performance.now();
+  const dups = findSuspectedDuplicates(items);
+  const elapsedMs = performance.now() - t0;
+  assert.deepEqual(dups, []);
+  assert.ok(elapsedMs < 250, `Expected linear-time common-token dedupe (<250ms), got ${elapsedMs.toFixed(1)}ms`);
+
+  // Verify compound hyphenated slug + 2 shared words still matches even when |words| >= 6 skips 2 highest-df words
+  const slugDups = findSuspectedDuplicates([
+    { id: 's1', title: 'moat-gate-status rollout pipeline release monitor service' },
+    { id: 's2', title: 'moat-gate-status rollout alpha1 beta2 gamma3 delta4' },
+  ]);
+  assert.equal(slugDups.length, 1);
+  assert.equal(slugDups[0].duplicate_id, 's2');
 });

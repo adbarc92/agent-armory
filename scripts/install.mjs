@@ -55,6 +55,58 @@ function assertNoSymlinkBelow(baseDir, targetPath, fsApi = fs) {
   }
 }
 
+function resolveCanonicalPath(targetPath, fsApi = fs) {
+  let cur = path.resolve(targetPath);
+  const tail = [];
+  while (true) {
+    try {
+      const real = fsApi.realpathSync(cur);
+      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+      const parent = path.dirname(cur);
+      if (parent === cur) return path.resolve(targetPath);
+      tail.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+function assertExplicitDestAncestorsSafe(dest, destRoot, { homeDir, cwd, fsApi = fs }) {
+  assertNotSymlink(destRoot, fsApi);
+  const resolvedDest = path.resolve(destRoot);
+  const bases = [];
+  if (!path.isAbsolute(dest)) bases.push(path.resolve(cwd));
+  for (const candidate of [cwd, homeDir, os.tmpdir()]) {
+    if (!candidate) continue;
+    const resolvedBase = path.resolve(candidate);
+    if (isInsideDir(resolvedBase, resolvedDest)) bases.push(resolvedBase);
+    try {
+      const realBase = fsApi.realpathSync(resolvedBase);
+      if (realBase !== resolvedBase && isInsideDir(realBase, resolvedDest)) bases.push(realBase);
+    } catch {
+      // ignore non-existent virtual test bases
+    }
+  }
+  if (bases.length > 0) {
+    // Check from the deepest matching known root down to destRoot (avoids false positives on macOS /var -> /private/var).
+    bases.sort((a, b) => b.length - a.length);
+    assertNoSymlinkBelow(bases[0], resolvedDest, fsApi);
+    return;
+  }
+  const fsRoot = path.parse(resolvedDest).root;
+  const darwinSystemLinks = process.platform === 'darwin' ? new Set(['/var', '/tmp', '/etc']) : null;
+  let cur = resolvedDest;
+  while (cur !== fsRoot) {
+    if (!darwinSystemLinks || !darwinSystemLinks.has(cur)) {
+      assertNotSymlink(cur, fsApi);
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+}
+
 function isInsideDir(rootDir, candidate) {
   const rel = path.relative(path.resolve(rootDir), path.resolve(candidate));
   return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
@@ -97,6 +149,7 @@ function copyDirRecursive(srcDir, dstDir, fsApi = fs) {
   fsApi.mkdirSync(dstDir, { recursive: true });
   let filesCopied = 0;
   for (const entry of fsApi.readdirSync(srcDir, { withFileTypes: true })) {
+    if (entry.name === '.git') continue;
     const src = path.join(srcDir, entry.name);
     const dst = path.join(dstDir, entry.name);
     if (entry.isSymbolicLink()) {
@@ -149,13 +202,14 @@ export function installSkills({
 
   const destRoot = resolveTargetDir(target, { homeDir, cwd, dest });
   if (dest) {
-    assertNotSymlink(destRoot, fsApi);
+    assertExplicitDestAncestorsSafe(dest, destRoot, { homeDir, cwd, fsApi });
   } else {
     const baseDir = target === 'project' ? cwd : homeDir;
     assertNoSymlinkBelow(baseDir, destRoot, fsApi);
   }
+  const realDestRoot = resolveCanonicalPath(destRoot, fsApi);
 
-  // Pre-flight validate every target (containment, overlap, symlink, existence) before writing anything.
+  // Pre-flight validate every target (containment, lexical + canonical overlap, symlink, existence) before writing anything.
   const plan = [];
   for (const name of requested) {
     const srcDir = byName.get(name).dir;
@@ -163,13 +217,26 @@ export function installSkills({
     if (!isInsideDir(destRoot, dstDir)) {
       throw new Error(`Refused destination escaping target directory: ${dstDir}`);
     }
-    if (isInsideDir(srcDir, destRoot) || pathsOverlap(srcDir, dstDir)) {
+    const realSrcDir = resolveCanonicalPath(srcDir, fsApi);
+    const realDstDir = path.join(realDestRoot, name);
+    const normSrc = process.platform === 'win32' ? path.resolve(srcDir).toLowerCase() : path.resolve(srcDir);
+    const normDestRoot = process.platform === 'win32' ? path.resolve(destRoot).toLowerCase() : path.resolve(destRoot);
+    const normRealSrc = process.platform === 'win32' ? realSrcDir.toLowerCase() : realSrcDir;
+    const normRealDestRoot = process.platform === 'win32' ? realDestRoot.toLowerCase() : realDestRoot;
+    if (
+      normDestRoot === normSrc
+      || isInsideDir(normSrc, normDestRoot)
+      || pathsOverlap(srcDir, dstDir)
+      || normRealDestRoot === normRealSrc
+      || isInsideDir(normRealSrc, normRealDestRoot)
+      || pathsOverlap(realSrcDir, realDstDir)
+    ) {
       throw new Error(`Refused destination overlapping source skill directory: ${dstDir}`);
     }
     const existingStat = assertNotSymlink(dstDir, fsApi);
     const exists = existingStat !== null;
     if (exists && !existingStat.isDirectory()) {
-      throw new Error(`Destination exists and is not a directory: ${dstDir}`);
+      throw new Error(`Refused to overwrite non-directory destination: ${dstDir}`);
     }
     if (exists && !force && !dryRun) {
       throw new Error(`Destination already exists: ${dstDir} (re-run with --force to overwrite)`);
@@ -215,16 +282,34 @@ export function installSkills({
       s.committed = true;
     }
   } catch (err) {
-    // Roll back in reverse order so prior installations are restored intact.
+    // Roll back in reverse order so prior installations are restored intact; surface any rollback failure.
+    const rollbackFailures = [];
     for (let i = staged.length - 1; i >= 0; i--) {
       const s = staged[i];
       if (s.committed) {
-        try { fsApi.rmSync(s.dstDir, { recursive: true, force: true }); } catch {}
+        try {
+          fsApi.rmSync(s.dstDir, { recursive: true, force: true });
+        } catch (rbErr) {
+          rollbackFailures.push(`remove ${s.dstDir}: ${rbErr?.message || rbErr}`);
+        }
       }
       if (s.backupDir) {
-        try { fsApi.renameSync(s.backupDir, s.dstDir); } catch {}
+        try {
+          fsApi.renameSync(s.backupDir, s.dstDir);
+        } catch (rbErr) {
+          rollbackFailures.push(`restore ${s.backupDir} -> ${s.dstDir}: ${rbErr?.message || rbErr}`);
+        }
       }
-      try { fsApi.rmSync(s.stageDir, { recursive: true, force: true }); } catch {}
+      try {
+        fsApi.rmSync(s.stageDir, { recursive: true, force: true });
+      } catch (rbErr) {
+        rollbackFailures.push(`cleanup ${s.stageDir}: ${rbErr?.message || rbErr}`);
+      }
+    }
+    if (rollbackFailures.length > 0) {
+      throw new Error(
+        `${err?.message || err} (rollback incomplete; retained backups/errors: ${rollbackFailures.join('; ')})`,
+      );
     }
     throw err;
   }

@@ -48,7 +48,7 @@ test('installSkills verifies repo first, supports --dry-run, installs cleanly, a
   }
 });
 
-test('installSkills rejects path traversal skill names, unknown skills, and failing repo verification', () => {
+test('installSkills rejects path traversal, overlapping dest, non-directory collisions, and failing repo verification', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-inst-bad-'));
   try {
     assert.throws(
@@ -59,7 +59,6 @@ test('installSkills rejects path traversal skill names, unknown skills, and fail
       () => installSkills({ rootDir: ROOT, skills: ['does-not-exist'], dest: tmp }),
       /Unknown or invalid skill/,
     );
-
     assert.throws(
       () => installSkills({ rootDir: ROOT, all: true, skills: ['reframe'], dest: tmp }),
       /Cannot combine --all with --skill/,
@@ -74,8 +73,8 @@ test('installSkills rejects path traversal skill names, unknown skills, and fail
     );
     assert.equal(fs.existsSync(path.join(atomicDest, 'reframe')), false);
 
-    // Root path dry-run works cleanly on both Windows and POSIX
-    const fsRoot = path.parse(tmp).root;
+    // Root path dry-run works cleanly on both Windows and POSIX (even when / is an ancestor of ROOT)
+    const fsRoot = path.parse(ROOT).root;
     const rootDry = installSkills({ rootDir: ROOT, skills: ['reframe'], dest: fsRoot, dryRun: true });
     assert.equal(rootDry.installed[0].destination, path.join(fsRoot, 'reframe'));
 
@@ -85,15 +84,16 @@ test('installSkills rejects path traversal skill names, unknown skills, and fail
       /overlapping source skill directory/,
     );
 
-    // Reject forcing overwrite of an existing regular file at the skill destination
-    const fileCollisionDest = path.join(tmp, 'file-collision');
-    fs.mkdirSync(fileCollisionDest, { recursive: true });
-    fs.writeFileSync(path.join(fileCollisionDest, 'reframe'), 'do-not-delete', 'utf8');
+    // Reject regular file collision even under --force
+    const fileDest = path.join(tmp, 'file-collision');
+    fs.mkdirSync(fileDest, { recursive: true });
+    const regularFile = path.join(fileDest, 'reframe');
+    fs.writeFileSync(regularFile, 'important-user-file', 'utf8');
     assert.throws(
-      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: fileCollisionDest, force: true }),
-      /not a directory/,
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: fileDest, force: true }),
+      /non-directory destination/,
     );
-    assert.equal(fs.readFileSync(path.join(fileCollisionDest, 'reframe'), 'utf8'), 'do-not-delete');
+    assert.equal(fs.readFileSync(regularFile, 'utf8'), 'important-user-file');
 
     const badRepo = path.join(tmp, 'bad-repo');
     fs.mkdirSync(path.join(badRepo, 'skills', 'broken'), { recursive: true });
@@ -148,7 +148,7 @@ test('writeAllSync handles partial writes until entire buffer is written and thr
   );
 });
 
-test('installSkills rolls back --force backup if rename fails and commits zero skills if staging fails', () => {
+test('installSkills rolls back --force backup on rename failure, surfaces incomplete rollback, and commits zero on staging error', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-rollback-'));
   try {
     const dest = path.join(tmp, 'skills');
@@ -176,6 +176,25 @@ test('installSkills rolls back --force backup if rename fails and commits zero s
     const leftoverStages = fs.readdirSync(dest).filter((n) => n.startsWith('.armory-'));
     assert.deepEqual(leftoverStages, []);
 
+    // Surface rollback failure with backup path when both publish and restore fail
+    const rbDest = path.join(tmp, 'double-fail');
+    const rbExisting = path.join(rbDest, 'reframe');
+    fs.mkdirSync(rbExisting, { recursive: true });
+    fs.writeFileSync(path.join(rbExisting, 'KEEP.txt'), 'keep', 'utf8');
+    let rbRenames = 0;
+    const doubleFailFs = {
+      ...fs,
+      renameSync(from, to) {
+        rbRenames += 1;
+        if (rbRenames >= 2) throw new Error('EPERM: simulated double rename failure');
+        return fs.renameSync(from, to);
+      },
+    };
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: rbDest, force: true, fsApi: doubleFailFs }),
+      /rollback incomplete.*armory-backup-reframe/,
+    );
+
     // Simulate mid-staging read failure on second skill -> first skill must NOT be published
     const dest2 = path.join(tmp, 'atomic-multi');
     let readCount = 0;
@@ -193,6 +212,70 @@ test('installSkills rolls back --force backup if rename fails and commits zero s
     );
     assert.equal(fs.existsSync(path.join(dest2, 'reframe')), false);
     assert.equal(fs.existsSync(path.join(dest2, 'dark-cockpit')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('installSkills rejects symlinked ancestors for explicit --dest and skips nested .git directories', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'armory-anc-'));
+  try {
+    // 1. Symlinked ancestor under explicit --dest (via injected fsApi so it works on all OSes without symlink privileges)
+    const linkAncestor = path.join(tmp, 'link-parent');
+    const nestedDest = path.join(linkAncestor, 'child-dir');
+    const symlinkAncestorFs = {
+      ...fs,
+      lstatSync(p) {
+        if (path.resolve(p) === path.resolve(linkAncestor)) {
+          return { isSymbolicLink: () => true, isDirectory: () => false };
+        }
+        return fs.lstatSync(p);
+      },
+    };
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: nestedDest, dryRun: true, fsApi: symlinkAncestorFs }),
+      /Refused to write through symlink/,
+    );
+
+    // 2. Canonical overlap check catches symlink alias pointing at source skill directory
+    const aliasDest = path.join(tmp, 'alias-dest');
+    const aliasFs = {
+      ...fs,
+      lstatSync(p) {
+        if (path.resolve(p) === path.resolve(aliasDest)) return { isSymbolicLink: () => false, isDirectory: () => true };
+        return fs.lstatSync(p);
+      },
+      realpathSync(p) {
+        if (path.resolve(p) === path.resolve(aliasDest)) return path.join(ROOT, 'skills', 'reframe');
+        return fs.realpathSync(p);
+      },
+    };
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: aliasDest, dryRun: true, fsApi: aliasFs }),
+      /overlapping source skill directory/,
+    );
+
+    // 3. Nested .git directory inside a skill is skipped by copyDirRecursive (parity with verify.mjs)
+    const miniRepo = path.join(tmp, 'mini-repo');
+    const skillDir = path.join(miniRepo, 'skills', 'demo-skill');
+    fs.mkdirSync(path.join(skillDir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(skillDir, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(miniRepo, 'README.md'), '# Demo\n\n- [demo-skill](skills/demo-skill/SKILL.md)\n', 'utf8');
+    fs.writeFileSync(
+      path.join(skillDir, 'SKILL.md'),
+      '---\nname: demo-skill\ndescription: Demo skill for git exclusion test.\n---\n\n# Demo Skill\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(skillDir, 'scripts', 'demo.test.mjs'),
+      "import test from 'node:test';\ntest('demo', () => {});\n",
+      'utf8',
+    );
+    fs.writeFileSync(path.join(skillDir, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n', 'utf8');
+    const outDest = path.join(tmp, 'installed-mini');
+    installSkills({ rootDir: miniRepo, skills: ['demo-skill'], dest: outDest });
+    assert.equal(fs.existsSync(path.join(outDest, 'demo-skill', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(outDest, 'demo-skill', '.git')), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
