@@ -85,6 +85,16 @@ test('installSkills rejects path traversal skill names, unknown skills, and fail
       /overlapping source skill directory/,
     );
 
+    // Reject forcing overwrite of an existing regular file at the skill destination
+    const fileCollisionDest = path.join(tmp, 'file-collision');
+    fs.mkdirSync(fileCollisionDest, { recursive: true });
+    fs.writeFileSync(path.join(fileCollisionDest, 'reframe'), 'do-not-delete', 'utf8');
+    assert.throws(
+      () => installSkills({ rootDir: ROOT, skills: ['reframe'], dest: fileCollisionDest, force: true }),
+      /not a directory/,
+    );
+    assert.equal(fs.readFileSync(path.join(fileCollisionDest, 'reframe'), 'utf8'), 'do-not-delete');
+
     const badRepo = path.join(tmp, 'bad-repo');
     fs.mkdirSync(path.join(badRepo, 'skills', 'broken'), { recursive: true });
     fs.writeFileSync(path.join(badRepo, 'package.json'), '{}', 'utf8');

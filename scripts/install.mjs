@@ -163,11 +163,14 @@ export function installSkills({
     if (!isInsideDir(destRoot, dstDir)) {
       throw new Error(`Refused destination escaping target directory: ${dstDir}`);
     }
-    if (pathsOverlap(srcDir, destRoot) || pathsOverlap(srcDir, dstDir)) {
+    if (isInsideDir(srcDir, destRoot) || pathsOverlap(srcDir, dstDir)) {
       throw new Error(`Refused destination overlapping source skill directory: ${dstDir}`);
     }
     const existingStat = assertNotSymlink(dstDir, fsApi);
     const exists = existingStat !== null;
+    if (exists && !existingStat.isDirectory()) {
+      throw new Error(`Destination exists and is not a directory: ${dstDir}`);
+    }
     if (exists && !force && !dryRun) {
       throw new Error(`Destination already exists: ${dstDir} (re-run with --force to overwrite)`);
     }
