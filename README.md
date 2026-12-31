@@ -41,6 +41,8 @@ Prefer copying manually? Copy any folder under `skills/<name>` into `~/.agents/s
 | [`writing-for-agents`](skills/writing-for-agents/SKILL.md) | Reference for writing skills, `AGENTS.md`, `CLAUDE.md`, and system prompts that agents follow reliably. Covers context pointers, progressive disclosure, completion criteria, leading words, positive phrasing, and pruning sediment. | `SKILL.md`, `SKILL-MECHANICS.md` |
 | [`reframe`](skills/reframe/SKILL.md) | Teaches the real domain terms for what you're building, borrows terms from neighboring fields that solved the same shape of problem, verifies every citation link, and rewrites your description with sharper vocabulary. | `SKILL.md` |
 | [`dark-cockpit`](skills/dark-cockpit/SKILL.md) | Compresses operator attention down to irreducible human seams and catastrophic deviations using Airbus's Four-Color Dark Cockpit annunciator (`RED` Andon, `AMBER` Seam, `WHITE` Stage, `DARK` Envelope/Promote/Silence), 4-field Out-of-the-Loop recovery briefs, and an offline Node scanner for JSON/Markdown queues with trend deltas (`--record`). Benchmarked head-to-head on a 20-item corpus (`0/5` -> `5/5` on structure, OOTL briefs, fail-safes, and zero new daemons; `0%` catastrophic false-silence). | `SKILL.md`, `scripts/attention-scan.mjs`, `benchmark/corpus.json`, unit tests |
+| [`relay`](skills/relay/SKILL.md) | Compacts a bloated coding-agent session into a `<= 5 KB` structured baton (goal, verbatim autonomy constraints, exact git state, verified `path:line` findings, next action, and deferred IDs) so a fresh session of the same model picks up with zero drift. Works across Claude Code, Codex, Cursor, and Antigravity. | `SKILL.md`, `references/baton-template.md` |
+| [`spinoff`](skills/spinoff/SKILL.md) | Separates divergent or entangled coding-agent threads into clean peer sessions (`Extract`, `Split`, or `Park`) with sibling noise stripped and a git worktree collision rule whenever two live threads touch the same repository. | `SKILL.md` |
 
 ## Why zero dependencies
 
@@ -64,7 +66,7 @@ node scripts/bench.mjs
 
 | Stage | Workload | Median | Throughput | Regression Ceiling |
 | --- | --- | ---: | ---: | ---: |
-| `verify_catalog` | Full repo lint + frontmatter + link + OPSEC check | ~18 ms | 4 skills | 100 ms |
+| `verify_catalog` | Full repo lint + frontmatter + link + OPSEC check | ~18 ms | 6 skills | 100 ms |
 | `attention_dedupe_600` | 600 synthetic queue items (inverted token index) | ~10 ms | ~60,000 items/s | 75 ms |
 | `xbrief_cluster_500` | 500 synthetic X posts across 5 facets (bigram index) | ~11 ms | ~44,000 posts/s | 75 ms |
 
