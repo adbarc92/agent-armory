@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Cut divergent threads out of this conversation into clean peer sessions, each primed by its own `<= 5 KB` baton with sibling noise stripped.
 
-Neighboring workflow skill: [`relay`](../relay/SKILL.md) renews one bloated thread 1-to-1.
+Neighboring workflow skill: `relay` renews one bloated thread 1-to-1.
 
 ## When to use
 
@@ -29,7 +29,7 @@ Run all five steps in one pass.
 
 Write one line per thread: its concrete goal and done-when condition.
 
-**Git collision rule:** if two live threads will edit the same repository, make the spun-off baton's very first action opening a sibling git worktree on a new branch before touching any file:
+**Git collision rule:** if two live threads will edit the same repository, require the spun-off thread to open a sibling git worktree on a new branch before making any repository edits (for `discuss-first` or unstated autonomy, confirm scope with the user first, then create the worktree before editing):
 
 ```bash
 git worktree add -b feat/<slug> ../<repo>-wt/<slug> HEAD
@@ -64,7 +64,7 @@ Use this self-contained template for each thread (mark empty sections `none`):
 - `<path>:<line>` <verified fact> | none
 
 ## Next action
-<exact first command or edit, including `git worktree add` if sharing a repo> -> expect <result>
+<exact first command or edit (if autonomy is unstated/discuss-first, acknowledge scope in 2 lines and confirm before creating a worktree or editing; once approved, run `git worktree add` before editing if sharing a repo)> -> expect <result>
 
 ## Out-of-scope sibling threads
 - <sibling thread summary — do not touch>

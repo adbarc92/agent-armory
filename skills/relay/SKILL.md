@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 **Relay** passes this session's *baton* to a fresh successor session (1-to-1 same-thread renewal) so you drop accumulated context noise without losing decisions, git state, or the exact next step.
 
-Neighboring workflow skills: [`spinoff`](../spinoff/SKILL.md) separates divergent or entangled threads into peer sessions (`Extract`, `Split`, or `Park`).
+Neighboring workflow skill: `spinoff` separates divergent or entangled threads into peer sessions (`Extract`, `Split`, or `Park`).
 
 ## When to run
 
