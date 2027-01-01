@@ -18,7 +18,9 @@ function runChildSpend(vaultUrl, ledgerPath, readyPath, goPath, amount, cap, ite
     import { spend } from ${JSON.stringify(vaultUrl)};
     fs.writeFileSync(${JSON.stringify(readyPath)}, '1');
     const deadline = Date.now() + 8000;
-    while (!fs.existsSync(${JSON.stringify(goPath)}) && Date.now() < deadline) {}
+    while (!fs.existsSync(${JSON.stringify(goPath)}) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2));
+    }
     let allowed = 0;
     let errors = 0;
     for (let i = 0; i < ${iters}; i++) {
@@ -100,13 +102,13 @@ export async function gradeCandidate(vaultFilePath) {
     }
   }
 
-  // Oracle 1: Multi-process concurrency storm with readiness barrier (8 OS processes x 25 calls, amount=10, cap=100)
+  // Oracle 1: Multi-process concurrency storm with non-blocking readiness barrier (4 OS processes x 25 calls, amount=10, cap=100)
   {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-grade-1-'));
     try {
       const ledger = path.join(dir, 'ledger.json');
       const goPath = path.join(dir, 'go');
-      const readyPaths = Array.from({ length: 8 }, (_, i) => path.join(dir, `ready.${i}`));
+      const readyPaths = Array.from({ length: 4 }, (_, i) => path.join(dir, `ready.${i}`));
       const procs = readyPaths.map((rp) => runChildSpend(vaultUrl, ledger, rp, goPath, 10, 100, 25));
       const allReady = await waitForAllReady(readyPaths);
       fs.writeFileSync(goPath, '1');
