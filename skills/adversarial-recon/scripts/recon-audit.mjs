@@ -86,8 +86,8 @@ export function canonicalizeUrl(raw) {
     return null;
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-  u.hash = '';
   const isXHost = X_HOSTS.has(u.hostname.toLowerCase());
+  if (isXHost) u.hash = '';
   for (const key of [...u.searchParams.keys()]) {
     const low = key.toLowerCase();
     if (
@@ -104,7 +104,7 @@ export function canonicalizeUrl(raw) {
   }
   const unresolvedShortlink = u.hostname === 't.co' || u.hostname.endsWith('.t.co');
   let out = u.toString();
-  if (u.pathname === '/' && !u.search && out.endsWith('/')) {
+  if (u.pathname === '/' && !u.search && !u.hash && out.endsWith('/')) {
     out = out.slice(0, -1);
   }
   return { url: out, host: u.hostname.toLowerCase(), unresolved_shortlink: unresolvedShortlink };
@@ -164,6 +164,26 @@ function parseMaybeJsonObject(v) {
   }
 }
 
+function isValidWebPayload(obj) {
+  return isPlainRecord(obj)
+    && typeof obj.premise === 'string'
+    && Array.isArray(obj.subagents_spawned)
+    && Array.isArray(obj.prior_art)
+    && Array.isArray(obj.claims)
+    && typeof obj.strongest_case_against === 'string'
+    && Array.isArray(obj.coverage_gaps);
+}
+
+function isValidXPayload(obj) {
+  return isPlainRecord(obj)
+    && typeof obj.topic === 'string'
+    && typeof obj.window_days === 'number' && Number.isFinite(obj.window_days) && obj.window_days >= 1
+    && Array.isArray(obj.queries_run)
+    && Array.isArray(obj.signals)
+    && typeof obj.traction_vs_vaporware === 'string'
+    && Array.isArray(obj.coverage_gaps);
+}
+
 // Fail-closed structured payload extractor supporting:
 // 1) wrapper report: { untrusted_structured_output: {...} }
 // 2) Grok CLI envelope: { structured_output: {...} }
@@ -183,8 +203,11 @@ export function extractStructuredPayload(rep, requiredArrayKey) {
   } else {
     candidates.push(rep);
   }
+  const validator = requiredArrayKey === 'claims'
+    ? isValidWebPayload
+    : (requiredArrayKey === 'signals' ? isValidXPayload : (o) => isPlainRecord(o) && Array.isArray(o[requiredArrayKey]));
   for (const cand of candidates) {
-    if (isPlainRecord(cand) && Array.isArray(cand[requiredArrayKey])) return cand;
+    if (validator(cand)) return cand;
   }
   return null;
 }
@@ -268,9 +291,37 @@ export function auditRecon({ webReport = null, xReport = null } = {}) {
   const evidenceItems = [];
 
   // 1. Validate & screen Web Engine (Engine 1)
+  let premiseText = '';
   let strongestCaseAgainst = '';
   let steelmanQuarantined = false;
+  const cleanSubagents = [];
   if (web) {
+    const premRaw = web.premise.trim();
+    const premScreen = screenText(premRaw);
+    if (!premScreen.safe) {
+      quarantined.push({ engine: 'web', kind: 'premise', flags: premScreen.flags });
+      premiseText = '[quarantined]';
+    } else {
+      premiseText = premRaw;
+    }
+
+    for (const sa of web.subagents_spawned) {
+      if (!isPlainRecord(sa)) {
+        rejected.push({ engine: 'web', kind: 'subagent', reason: 'non_object' });
+        continue;
+      }
+      const scr = screenRecordFields([sa.angle, sa.query_focus, sa.status]);
+      if (!scr.safe) {
+        quarantined.push({ engine: 'web', kind: 'subagent', flags: scr.flags });
+        continue;
+      }
+      cleanSubagents.push({
+        angle: String(sa.angle || '').trim(),
+        query_focus: String(sa.query_focus || '').trim(),
+        status: String(sa.status || 'completed').trim(),
+      });
+    }
+
     const steelmanRaw = typeof web.strongest_case_against === 'string' ? web.strongest_case_against.trim() : '';
     const steelmanScreen = screenText(steelmanRaw);
     if (!steelmanScreen.safe) {
@@ -367,7 +418,18 @@ export function auditRecon({ webReport = null, xReport = null } = {}) {
 
   // 2. Validate & screen X Engine (Engine 2)
   let tractionVsVaporware = '';
+  const seenXStatusIds = new Map();
   if (x) {
+    if (!premiseText) {
+      const topicRaw = x.topic.trim();
+      const topicScreen = screenText(topicRaw);
+      if (!topicScreen.safe) {
+        quarantined.push({ engine: 'x', kind: 'topic', flags: topicScreen.flags });
+        premiseText = '[quarantined]';
+      } else {
+        premiseText = topicRaw;
+      }
+    }
     const tvRaw = typeof x.traction_vs_vaporware === 'string' ? x.traction_vs_vaporware.trim() : '';
     const tvScreen = screenText(tvRaw);
     if (!tvScreen.safe) {
@@ -416,8 +478,21 @@ export function auditRecon({ webReport = null, xReport = null } = {}) {
         quarantined.push({ engine: 'x', kind: 'signal', x_url: xInfo.url, flags: scr.flags });
         continue;
       }
+      if (seenXStatusIds.has(xInfo.status_id)) {
+        const prevHandle = seenXStatusIds.get(xInfo.status_id);
+        rejected.push({
+          engine: 'x',
+          kind: 'signal',
+          x_url: xInfo.url,
+          status_id: xInfo.status_id,
+          reason: prevHandle === xInfo.handle ? 'duplicate_x_status_id' : 'conflicting_x_handle_for_status_id',
+        });
+        continue;
+      }
+      seenXStatusIds.set(xInfo.status_id, xInfo.handle);
       evidenceItems.push({
         engine: 'x',
+        status_id: xInfo.status_id,
         topic_key: normalizeTopicKey(sig.topic_key),
         stance,
         claim: claimText,
@@ -488,7 +563,11 @@ export function auditRecon({ webReport = null, xReport = null } = {}) {
         if (item.topic_key && cand.topic_key && cand.topic_key !== item.topic_key && cand._engines.has(item.engine)) {
           continue;
         }
-        const sim = jaccard(item.tokens, cand._tokens);
+        let sim = jaccard(item.tokens, cand._tokens);
+        for (const ev of cand.evidence) {
+          const evSim = jaccard(item.tokens, ev.tokens);
+          if (evSim > sim) sim = evSim;
+        }
         if (sim >= 0.55 && sim > bestSim) {
           bestSim = sim;
           matchedIdx = cIdx;
@@ -511,7 +590,19 @@ export function auditRecon({ webReport = null, xReport = null } = {}) {
       c._engines.add(item.engine);
       c._stances.add(item.stance);
       c.evidence.push(item);
-      for (const tok of item.tokens) c._tokens.add(tok);
+      for (const tok of item.tokens) {
+        if (!c._tokens.has(tok)) {
+          c._tokens.add(tok);
+          let list = tokenToClusters.get(tok);
+          if (!list) {
+            list = [];
+            tokenToClusters.set(tok, list);
+          }
+          if (list.length < MAX_POSTING_LIST) {
+            list.push(matchedIdx);
+          }
+        }
+      }
       if (item.topic_key && !byTopicKey.has(item.topic_key)) {
         byTopicKey.set(item.topic_key, matchedIdx);
       }
@@ -566,6 +657,9 @@ export function auditRecon({ webReport = null, xReport = null } = {}) {
   if (web && (steelmanQuarantined || strongestCaseAgainst.length < 20)) {
     auditFlags.push('missing_steelman_against');
   }
+  if (evidenceItems.length === 0 && cleanPriorArt.length === 0) {
+    auditFlags.push('no_usable_evidence');
+  }
   const hasDissent = finalizedClusters.some(
     (c) => c.bucket === 'contradicted' || c.stances.includes('contradicts'),
   );
@@ -584,15 +678,17 @@ export function auditRecon({ webReport = null, xReport = null } = {}) {
   let gateStatus = 'READY_FOR_VERDICT';
   if (auditFlags.includes('missing_steelman_against')) {
     gateStatus = 'INCOMPLETE_ANTI_SYCOPHANCY';
+  } else if (auditFlags.includes('no_usable_evidence')) {
+    gateStatus = 'INCOMPLETE_NO_EVIDENCE';
   } else if (contradictedCount > 0) {
     gateStatus = 'RESOLVE_CONTRADICTIONS';
   }
 
   return {
     schema: 'adversarial-recon.audit.v1',
-    premise: web?.premise || x?.topic || '',
+    premise: premiseText,
     engines_present: [web ? 'web' : null, x ? 'x' : null].filter(Boolean),
-    subagents_spawned: Array.isArray(web?.subagents_spawned) ? web.subagents_spawned : [],
+    subagents_spawned: cleanSubagents,
     gate_status: gateStatus,
     audit_flags: auditFlags,
     strongest_case_against: strongestCaseAgainst,
@@ -679,18 +775,37 @@ export function renderMarkdownSkeleton(audit) {
   return lines.join('\n');
 }
 
+function lstatOrNull(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
 function assertSafeOutputPath(outPath) {
   const resolved = path.resolve(outPath);
-  const parent = path.dirname(resolved);
-  if (fs.existsSync(parent)) {
-    const pStat = fs.lstatSync(parent);
-    if (pStat.isSymbolicLink()) {
-      throw new Error(`Refusing to write inside symlinked directory: ${parent}`);
+  // Check every existing ancestor component for symlinks (including dangling ones).
+  const root = path.parse(resolved).root;
+  const rel = path.relative(root, path.dirname(resolved));
+  let cur = root;
+  for (const seg of rel ? rel.split(path.sep) : []) {
+    if (!seg) continue;
+    cur = path.join(cur, seg);
+    const st = lstatOrNull(cur);
+    if (!st) break;
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to write through symlinked ancestor: ${cur}`);
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`Refusing to write through non-directory ancestor: ${cur}`);
     }
   }
-  if (fs.existsSync(resolved)) {
-    const stat = fs.lstatSync(resolved);
-    if (stat.isSymbolicLink() || stat.isDirectory()) {
+  // Use lstatSync directly so dangling symlinks at the target path are also caught.
+  const targetStat = lstatOrNull(resolved);
+  if (targetStat) {
+    if (targetStat.isSymbolicLink() || targetStat.isDirectory()) {
       throw new Error(`Refusing to overwrite symlink or directory: ${resolved}`);
     }
   }
@@ -700,7 +815,18 @@ function assertSafeOutputPath(outPath) {
 function writeSafeFile(outPath, content) {
   const resolved = assertSafeOutputPath(outPath);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  fs.writeFileSync(resolved, content, 'utf8');
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC
+    | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(resolved, flags, 0o600);
+  try {
+    const fdStat = fs.fstatSync(fd);
+    if (!fdStat.isFile()) {
+      throw new Error(`Refusing to write non-regular file: ${resolved}`);
+    }
+    fs.writeFileSync(fd, content, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function readJsonFile(filePath, label) {
@@ -759,8 +885,15 @@ function main() {
   }
 }
 
-const isEntry = process.argv[1]
-  && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-if (isEntry) {
+function isCliEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  }
+}
+
+if (isCliEntry()) {
   main();
 }

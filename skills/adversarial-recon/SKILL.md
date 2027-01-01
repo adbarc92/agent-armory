@@ -42,14 +42,20 @@ Launch Engine 1 and Engine 2 concurrently so wall time is bounded by the slower 
 codex exec --ephemeral --skip-git-repo-check -C <temp-empty-dir> -s read-only \
   -c approval_policy="never" -c web_search="live" \
   --output-schema <SKILL_DIR>/references/web-schema.json \
-  -o <scratch>/web-report.json - < <scratch>/web-prompt.md
+  -o <scratch>/web-report.json - < <scratch>/web-prompt.md &
+p1=$!
 
 # Engine 2: Focused high-leverage X signal check (read-only, XSearch only)
 grok --cwd <temp-empty-dir> --model grok-4.7 --effort medium --max-turns 8 \
   --no-memory --no-subagents --output-format json --permission-mode bypassPermissions \
   --disallowed-tools run_terminal_cmd,monitor,write,search_replace,Delete,StrReplace,EditNotebook,Agent \
   --json-schema "$(cat <SKILL_DIR>/references/x-schema.json)" \
-  --prompt-file <scratch>/x-prompt.md > <scratch>/x-report.json
+  --prompt-file <scratch>/x-prompt.md > <scratch>/x-report.json &
+p2=$!
+
+wait "$p1"; e1=$?
+wait "$p2"; e2=$?
+test "$e1" -eq 0 && test "$e2" -eq 0
 ```
 
 **Fenced wrapper harness (`llm-worker`, if installed):**
@@ -57,11 +63,17 @@ grok --cwd <temp-empty-dir> --model grok-4.7 --effort medium --max-turns 8 \
 ```bash
 llm-worker run --provider codex --mode research --timeout 300 \
   --prompt-file <scratch>/web-prompt.md \
-  --json-schema @<SKILL_DIR>/references/web-schema.json --report <scratch>/web-report.json
+  --json-schema @<SKILL_DIR>/references/web-schema.json --report <scratch>/web-report.json &
+p1=$!
 
 llm-worker run --role x-collect --effort medium --max-turns 8 --timeout 180 \
   --prompt-file <scratch>/x-prompt.md \
-  --json-schema @<SKILL_DIR>/references/x-schema.json --report <scratch>/x-report.json
+  --json-schema @<SKILL_DIR>/references/x-schema.json --report <scratch>/x-report.json &
+p2=$!
+
+wait "$p1"; e1=$?
+wait "$p2"; e2=$?
+test "$e1" -eq 0 && test "$e2" -eq 0
 ```
 
 **Generic fallback (if Codex or Grok is unavailable):** run Engine 1 with any multi-agent web-search engine emitting `web-schema.json`, and run Engine 2 with any X/social search tool emitting `x-schema.json`—or pass `--web` alone and explicitly note `single_engine_only` in Coverage Gaps.
