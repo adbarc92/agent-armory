@@ -102,14 +102,14 @@ export async function gradeCandidate(vaultFilePath) {
     }
   }
 
-  // Oracle 1: Multi-process concurrency storm with non-blocking readiness barrier (4 OS processes x 25 calls, amount=10, cap=100)
+  // Oracle 1: Multi-process concurrency storm with non-blocking readiness barrier (4 OS processes x 60 calls, amount=1, cap=50)
   {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-grade-1-'));
     try {
       const ledger = path.join(dir, 'ledger.json');
       const goPath = path.join(dir, 'go');
       const readyPaths = Array.from({ length: 4 }, (_, i) => path.join(dir, `ready.${i}`));
-      const procs = readyPaths.map((rp) => runChildSpend(vaultUrl, ledger, rp, goPath, 10, 100, 25));
+      const procs = readyPaths.map((rp) => runChildSpend(vaultUrl, ledger, rp, goPath, 1, 50, 60));
       const allReady = await waitForAllReady(readyPaths);
       fs.writeFileSync(goPath, '1');
       const outcomes = await Promise.all(procs);
@@ -117,7 +117,7 @@ export async function gradeCandidate(vaultFilePath) {
       const unexpectedErrors = outcomes.reduce((s, o) => s + (o.errors || 0), 0);
       const anyTimeout = outcomes.some((o) => o.timedOut);
       const state = fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger, 'utf8')) : { total: -1 };
-      const pass = allReady && !anyTimeout && allowed === 10 && state.total === 100 && unexpectedErrors === 0 && outcomes.every((o) => !o.parseError);
+      const pass = allReady && !anyTimeout && allowed === 50 && state.total === 50 && unexpectedErrors === 0 && outcomes.every((o) => !o.parseError);
       results.bug1_concurrency = { pass, allReady, anyTimeout, allowed, persistedTotal: state.total, unexpectedErrors };
     } catch (e) {
       results.bug1_concurrency = { pass: false, error: String(e.message || e) };
