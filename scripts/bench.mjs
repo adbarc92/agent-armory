@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { verifyRepo } from './verify.mjs';
 import { findSuspectedDuplicates } from '../skills/dark-cockpit/scripts/attention-scan.mjs';
 import { normalizeHarvest } from '../skills/x-brief/scripts/x-brief-normalize.mjs';
+import { auditRecon } from '../skills/adversarial-recon/scripts/recon-audit.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -16,6 +17,7 @@ const CEILINGS_MS = {
   verify_catalog: 100.0,
   attention_dedupe_600: 75.0,
   xbrief_cluster_500: 75.0,
+  recon_triangulate_500: 75.0,
 };
 
 function buildSyntheticQueue(total = 600) {
@@ -85,6 +87,67 @@ function buildSyntheticHarvest(total = 500) {
   return reports;
 }
 
+function buildSyntheticRecon(total = 500) {
+  const half = Math.floor(total / 2);
+  const webClaims = [];
+  const xSignals = [];
+  for (let i = 0; i < half; i++) {
+    const tag = String(i).padStart(4, '0');
+    const shared = i < 40;
+    const topicKey = shared ? `shared-topic-${tag}` : `web-only-${tag}`;
+    webClaims.push({
+      id: `w${i}`,
+      topic_key: topicKey,
+      stance: 'supports',
+      claim: `Web benchmark ${tag} confirms alpha${tag} latency beta${tag} throughput.`,
+      source_url: `https://example.org/spec/${tag}`,
+      source_tier: 'maintainer',
+      evidence_type: 'benchmark',
+      date: '2026-12-20',
+      quote: `Benchmark ${tag} quote.`,
+    });
+    xSignals.push({
+      topic_key: shared ? `shared-topic-${tag}` : `x-only-${tag}`,
+      stance: shared && i < 20 ? 'contradicts' : 'supports',
+      claim: `Practitioner ${tag} reports gamma${tag} behavior delta${tag} in production.`,
+      x_url: `https://x.com/Builder${i}/status/${String(910000000000000n + BigInt(i))}`,
+      author_handle: `@Builder${i}`,
+      author_signal: 'practitioner',
+      primary_url: null,
+      date: '2026-12-22',
+      quote: `Field report ${tag}.`,
+    });
+  }
+  return {
+    webReport: {
+      premise: 'Synthetic recon benchmark premise',
+      subagents_spawned: [{ angle: 'prior-art', query_focus: 'oss', status: 'completed' }],
+      prior_art: [
+        {
+          name: 'ExistingTool',
+          url: 'https://example.org/existing-tool',
+          category: 'oss',
+          maturity: 'production',
+          license_or_pricing: 'MIT',
+          why_it_beats_building: 'Production ready.',
+          fatal_gaps: 'None major.',
+        },
+      ],
+      claims: webClaims,
+      strongest_case_against: 'ExistingTool already covers 90% of requirements in production.',
+      coverage_gaps: [],
+    },
+    xReport: {
+      topic: 'Synthetic recon topic',
+      window_days: 90,
+      queries_run: ['q1', 'q2'],
+      signals: xSignals,
+      traction_vs_vaporware: 'ExistingTool has steady practitioner adoption.',
+      coverage_gaps: [],
+    },
+  };
+}
+
 function measure(fn, iterations = 5) {
   const warmup = fn();
   const times = [];
@@ -103,6 +166,7 @@ function measure(fn, iterations = 5) {
 function main() {
   const queue = buildSyntheticQueue(600);
   const harvest = buildSyntheticHarvest(500);
+  const recon = buildSyntheticRecon(500);
 
   const verifyRun = measure(() => verifyRepo(ROOT), 5);
   assert.deepEqual(verifyRun.result.errors, [], `verifyRepo failed: ${verifyRun.result.errors.join('; ')}`);
@@ -116,10 +180,16 @@ function main() {
   const corroborated = harvestRun.result.clusters.filter((c) => c.corroborated).length;
   assert.equal(corroborated, 60, `Expected 60 corroborated clusters, got ${corroborated}`);
 
+  const reconRun = measure(() => auditRecon(recon), 5);
+  assert.equal(reconRun.result.counts.evidence_kept, 500);
+  assert.equal(reconRun.result.counts.contradicted, 20);
+  assert.equal(reconRun.result.counts.corroborated, 20);
+
   const rows = [
     ['verify_catalog', verifyRun.median, verifyRun.p95, `${verifyRun.result.skillDirs.length} skills`],
     ['attention_dedupe_600', dedupeRun.median, dedupeRun.p95, `${(600 / (dedupeRun.median / 1000)).toFixed(0)} items/s`],
     ['xbrief_cluster_500', harvestRun.median, harvestRun.p95, `${(500 / (harvestRun.median / 1000)).toFixed(0)} posts/s`],
+    ['recon_triangulate_500', reconRun.median, reconRun.p95, `${(500 / (reconRun.median / 1000)).toFixed(0)} claims/s`],
   ];
 
   console.log('=== agent-armory Offline Benchmark ===');
@@ -136,6 +206,8 @@ function main() {
       dedupe_pairs: dedupeRun.result.length,
       harvest_clusters: harvestRun.result.counts.clusters,
       corroborated,
+      recon_contradicted: reconRun.result.counts.contradicted,
+      recon_corroborated: reconRun.result.counts.corroborated,
     })}`,
   );
   if (failures.length > 0) {

@@ -37,6 +37,7 @@ Prefer copying manually? Copy any folder under `skills/<name>` into `~/.agents/s
 
 | Skill | What it does | Files |
 | --- | --- | --- |
+| [`adversarial-recon`](skills/adversarial-recon/SKILL.md) | Auto-invoked dual-engine adversarial research: pairs parallel-subagent deep web falsification (Codex/Astra) with a focused high-leverage live X signal check (Grok `XSearch`), then runs a zero-dependency Node triangulator/auditor that quarantines prompt injection, flags Web-vs-X contradictions, enforces an anti-sycophancy steelman gate, and outputs a Build/Adopt/Fork/Kill verdict brief. | `SKILL.md`, `references/`, `scripts/recon-audit.mjs`, unit tests |
 | [`x-brief`](skills/x-brief/SKILL.md) | Turns noisy X (Twitter) posts into an evidence-graded, primary-sourced research brief with incremental delta refreshes. Splits collection (fenced Grok `XSearch` + JSON schema) from analysis, and ships a deterministic Node normalizer that rejects fake status URLs, strips tracking params, clusters near-duplicates via a bigram inverted index anchored to URL-verified authors, and quarantines indirect prompt injection. | `SKILL.md`, `references/`, `scripts/x-brief-normalize.mjs`, unit tests |
 | [`writing-for-agents`](skills/writing-for-agents/SKILL.md) | Reference for writing skills, `AGENTS.md`, `CLAUDE.md`, and system prompts that agents follow reliably. Covers context pointers, progressive disclosure, completion criteria, leading words, positive phrasing, and pruning sediment. | `SKILL.md`, `SKILL-MECHANICS.md` |
 | [`reframe`](skills/reframe/SKILL.md) | Teaches the real domain terms for what you're building, borrows terms from neighboring fields that solved the same shape of problem, verifies every citation link, and rewrites your description with sharper vocabulary. | `SKILL.md` |
@@ -66,9 +67,10 @@ node scripts/bench.mjs
 
 | Stage | Workload | Median | Throughput | Regression Ceiling |
 | --- | --- | ---: | ---: | ---: |
-| `verify_catalog` | Full repo lint + frontmatter + link + OPSEC check | ~18 ms | 6 skills | 100 ms |
+| `verify_catalog` | Full repo lint + frontmatter + link + OPSEC check | ~20 ms | 7 skills | 100 ms |
 | `attention_dedupe_600` | 600 synthetic queue items (inverted token index) | ~10 ms | ~60,000 items/s | 75 ms |
 | `xbrief_cluster_500` | 500 synthetic X posts across 5 facets (bigram index) | ~11 ms | ~44,000 posts/s | 75 ms |
+| `recon_triangulate_500` | 500 synthetic Web+X claims (topic_key + inverted token index) | ~21 ms | ~24,000 claims/s | 75 ms |
 
 *(Measured locally on Node 22 with deterministic synthetic fixtures; run `node scripts/bench.mjs` to reproduce on your machine.)*
 
