@@ -1,0 +1,110 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AdversarialReconWebReport",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "premise",
+    "subagents_spawned",
+    "prior_art",
+    "claims",
+    "strongest_case_against",
+    "coverage_gaps"
+  ],
+  "properties": {
+    "premise": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subagents_spawned": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["angle", "query_focus", "status"],
+        "properties": {
+          "angle": { "type": "string", "minLength": 1 },
+          "query_focus": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "enum": ["completed", "partial", "empty"] }
+        }
+      }
+    },
+    "prior_art": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "url",
+          "category",
+          "maturity",
+          "license_or_pricing",
+          "why_it_beats_building",
+          "fatal_gaps"
+        ],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "minLength": 1 },
+          "category": {
+            "type": "string",
+            "enum": ["oss", "commercial", "standard", "paper", "internal_pattern"]
+          },
+          "maturity": {
+            "type": "string",
+            "enum": ["production", "beta", "research", "abandoned", "vaporware"]
+          },
+          "license_or_pricing": { "type": "string" },
+          "why_it_beats_building": { "type": "string", "minLength": 1 },
+          "fatal_gaps": { "type": "string" }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "topic_key",
+          "stance",
+          "claim",
+          "source_url",
+          "source_tier",
+          "evidence_type",
+          "date",
+          "quote"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "topic_key": { "type": "string", "minLength": 1 },
+          "stance": {
+            "type": "string",
+            "enum": ["supports", "contradicts", "nuance"]
+          },
+          "claim": { "type": "string", "minLength": 1 },
+          "source_url": { "type": "string", "minLength": 1 },
+          "source_tier": {
+            "type": "string",
+            "enum": ["maintainer", "practitioner", "secondary", "unverified"]
+          },
+          "evidence_type": {
+            "type": "string",
+            "enum": ["primary_artifact", "benchmark", "spec", "postmortem", "secondary_report"]
+          },
+          "date": { "type": "string" },
+          "quote": { "type": "string" }
+        }
+      }
+    },
+    "strongest_case_against": {
+      "type": "string",
+      "minLength": 20
+    },
+    "coverage_gaps": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
